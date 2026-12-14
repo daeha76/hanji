@@ -20,15 +20,18 @@ OpenHWP — 맥용 HWP/HWPX 편집기. rhwp(MIT) 엔진 + rhwp-studio 에디터 
 | `app/` | XcodeGen 프로젝트. `xcodegen && xcodebuild -project OpenHWP.xcodeproj -scheme OpenHWP -configuration Release build` |
 | `web/build.sh` | rhwp-studio 0.9.2 sparse 체크아웃 → `web/patches/*.patch` 적용 → 오프라인 묶음 `web/dist` |
 | `web/patches/0001-…` | 한컴 원래 단축키(데스크톱 앱 전용) |
+| `web/patches/0002-…` | 한컴 편집 기능 묶음 1(한 줄 지우기·문단/쪽 이동·문단 여백) |
+| `web/tools/hancom-keys-check.mjs` | 브라우저 실제 키 입력 점검(실행법은 파일 첫머리) |
 | `docs/hancom-shortcuts.md` | 한컴 단축키 335개 vs rhwp-studio 비교표 |
 
+- `--selftest`는 2026-12-15 이 세션 환경(원격 실행)에서 설치본·새 빌드 모두 아무 출력 없이 멈춤 → 로그인한 화면에서 다시 확인 필요
 - 자동 점검: `OpenHWP.app/Contents/MacOS/OpenHWP --selftest <입력> <출력>` (에디터 로딩→불러오기→저장 바이트→코어 검증→쓰기)
 - Studio 테스트: `cd web/.vendor/rhwp-0.9.2/rhwp-studio && node --test tests/*.test.ts` — 기존 실패 약 30개는 sparse 체크아웃에 없는 글꼴·샘플 때문. **변경 전후 실패 목록 비교로 판정**
 - 설치본: `~/Applications/OpenHWP.app` (Release 빌드를 ditto로 복사 후 lsregister)
 
 ## 다음 작업 후보 (우선순위 순)
 1. 사용자 실기 확인 결과 반영: 한글 입력 상태에서 ⌃N→T 시 'ㅅ'이 본문에 찍히는지
-2. 한컴 기능 구현 — 사용자가 고른 자주 쓰는 기능 10~20개부터, **한 세션에 한 묶음**. 묶음마다 구현 → 패러렐즈 한글과 결과 비교 → 커밋
+2. 한컴 기능 구현 — 후보 20개 중 묶음 1(1~5번) 완료. 다음 권고 6~10번(글자색 Ctrl+M 연속 키, 첨자 순환, 날짜/시간, 표 줄 추가/지우기, 구역 나누기), **한 세션에 한 묶음**. 묶음마다 구현 → 패러렐즈 한글과 결과 비교 → 커밋
 3. 개체·표·셀 블록 상태의 한 글자 키(G/U/L/C/P, F5 블록 H/W) 연결
 4. 문서 열기가 느림(작은 문서도 3~4초, 첫 실행 최대 12초) — 원인 조사
 5. S5 PDF 내보내기, S6 한컴 호환성 확인, Developer ID 인증서·공증, 유니버설 빌드

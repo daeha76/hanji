@@ -278,6 +278,14 @@ cd core && cargo build --release && cd ../app && swift test
 - 맥 키 배치: Control(⌃)=윈도우 한글 Ctrl, Option(⌥)=Alt. ⌘는 맥 기본(저장·열기 등)이며 ⌘로도 대부분 동작. ⌘N/Q/W/M/H는 앱 메뉴가 먼저 받으므로 해당 한컴 키는 ⌃로 누름. 메뉴 표시도 이에 맞춤
 - 검증: Studio 전체 테스트 변경 전후 비교 — 새 실패 0, 신규 7개 통과(기존 실패는 sparse 체크아웃에 없는 글꼴·샘플 파일 때문)
 
+2차 적용(묶음 1) — `web/patches/0002-hancom-edit-actions.patch`
+- 한 줄 지우기 Ctrl+Y, 줄 뒤 지우기 Alt+Y, 문단 처음/끝 Alt+Home/End, 한 쪽 앞/뒤 Alt+PgUp/PgDn
+- 문단 여백: 왼쪽 Ctrl+Alt+F5/F6(=Ctrl+Shift+E/G), 오른쪽 Ctrl+Alt+F7/F8(=Ctrl+Shift+D/F), 양쪽 Ctrl+F7/F8 — 1pt씩. 첫 줄 내어쓰기/들여쓰기 Ctrl+F5/F6(=Ctrl+Shift+O/I) — 한 글자(글자 크기)씩. 단계는 한컴 도움말 「문단 여백 바꾸기」「들여쓰기와 내어쓰기」 기준
+- 데스크톱에서 Ctrl+Y 다시 실행은 뺌(다시 실행은 Ctrl+Shift+Z). Ctrl+F5가 블록 모드(F5)로 먹히던 것 고침
+- 머리말·꼬리말·각주 편집 중에는 동작하지 않음(본문·표 셀만)
+- build.sh: 패치 여러 개를 순서대로 쌓도록 변경(0001 위에 0002)
+- 검증: 단위 테스트 6개 추가, Studio 전체 테스트 전후 비교 새 실패 0, 브라우저 실제 키 입력 점검 `web/tools/hancom-keys-check.mjs` 18/18 통과
+
 남은 것
 1. 한글 입력 상태에서 연속 키 두 번째 글자를 누를 때 자모가 본문에 들어가지 않는지 실기 확인
 2. 개체·표·셀 블록 상태의 한 글자 키(G 묶기, U 풀기, L 선, C 배경, P 표 속성, F5 블록의 H/W 등) — 상태별 입력 처리 수정 필요

@@ -1,0 +1,179 @@
+// 한컴 키 실제 입력 점검 — 데스크톱 호스트(window.rhwpDesktopHost)를 흉내 낸 브라우저에서
+// 빈 새 문서에 글을 쳐 넣고 한컴 키를 눌러 문서 결과를 확인한다. 묶음마다 아래에 점검을 덧붙인다.
+//
+// 실행 (rhwp-studio 개발 서버가 필요하다. 개발 서버는 hwpctrl 플러그인 경로를 찾으므로
+// 점검하는 동안만 빈 모듈을 둔다):
+//   V=web/.vendor/rhwp-0.9.2; mkdir -p $V/npm/hwpctrl-ocx/src
+//   echo 'export const hwpctrlStudioPlugin = null;' > $V/npm/hwpctrl-ocx/src/studio-plugin.mjs
+//   (cd $V/rhwp-studio && RHWP_WITHOUT_HWPCTRL=1 RHWP_WITHOUT_AI=1 npx vite --port 7711 --strictPort &)
+//   node web/tools/hancom-keys-check.mjs
+//   끝나면 개발 서버를 끄고 $V/npm/hwpctrl-ocx 를 지운다.
+// 브라우저: 개발 의존성의 puppeteer-core + Playwright가 받아 둔 Chromium(CHROME 환경 변수로 바꿀 수 있음)
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+const here = path.dirname(fileURLToPath(import.meta.url));
+const require = createRequire(path.join(here, '../.vendor/rhwp-0.9.2/rhwp-studio/package.json'));
+const puppeteer = require('puppeteer-core');
+const CHROME = process.env.CHROME
+  ?? `${process.env.HOME}/Library/Caches/ms-playwright/chromium-1228/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`;
+const browser = await puppeteer.launch({ headless: true, executablePath: CHROME });
+const page = await browser.newPage();
+await page.setViewport({ width: 1200, height: 900 });
+const press = async (combo) => {
+  const parts = combo.split('+'); const k = parts.pop(); const mods = parts;
+  for (const m of mods) await page.keyboard.down(m);
+  await page.keyboard.press(k.length === 1 && mods.includes('Shift') ? k.toUpperCase() : k);
+  for (const m of mods.reverse()) await page.keyboard.up(m);
+};
+page.waitForTimeout = (ms) => new Promise((r) => setTimeout(r, ms));
+const logs = [];
+page.on('dialog', async (d) => { console.log('JS dialog:', d.type(), d.message().slice(0, 120)); await d.dismiss(); });
+page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') logs.push(m.text()); });
+await page.evaluateOnNewDocument(() => {
+  const listeners = new Set();
+  window.__hostMsgs = [];
+  window.rhwpDesktopHost = Object.freeze({
+    version: 1,
+    postMessage(m) { window.__hostMsgs.push(m); },
+    subscribe(l) { listeners.add(l); return () => listeners.delete(l); },
+  });
+  window.__deliver = (m) => { for (const l of listeners) l(m); };
+});
+await page.goto('http://127.0.0.1:7711/');
+for (let i = 0; i < 60; i++) { const ok = await page.evaluate(() => (window.__hostMsgs || []).some((m) => m.kind === 'event' && m.event === 'ready')).catch(() => false); if (ok) break; await new Promise((r) => setTimeout(r, 1000)); if (i === 59) { console.log('no ready', await page.evaluate(() => JSON.stringify(window.__hostMsgs))); process.exit(2); } }
+await page.waitForFunction('!!window.__inputHandler', { timeout: 30000 });
+await page.waitForTimeout(800);
+
+const paras = () => page.evaluate(() => {
+  const w = window.__wasm; const n = w.getParagraphCount(0); const out = [];
+  for (let i = 0; i < n; i++) out.push(w.getTextRange(0, i, 0, w.getParagraphLength(0, i)));
+  return out;
+});
+const pos = () => page.evaluate(() => window.__inputHandler.getCursorPosition());
+const para = (i) => page.evaluate((i) => window.__wasm.getParaPropertiesAt(0, i), i);
+const results = [];
+const check = (name, ok, detail) => { results.push([ok ? 'PASS' : 'FAIL', name, detail]); };
+
+// 앱이 처음 띄우는 빈 새 문서를 쓴다. 본문 클릭으로 포커스
+const box = await (await page.$('canvas')).boundingBox();
+await page.mouse.click(box.x + box.width / 2, box.y + 150);
+await page.evaluate(() => { const ih = window.__inputHandler; (ih.focusTextarea || ih.focus)?.call(ih); });
+await press('Control+End');
+await page.keyboard.type('aaa'); await press('Enter');
+await page.keyboard.type('bbb'); await press('Enter');
+await page.keyboard.type('ccc');
+let p = await paras();
+check('준비: 세 문단', JSON.stringify(p.slice(-3)) === '["aaa","bbb","ccc"]', JSON.stringify(p));
+
+// 1. Ctrl+Y 한 줄 지우기 (bbb 줄)
+await press('ArrowUp');
+await press('Control+y');
+p = await paras();
+check('Ctrl+Y 가운데 줄 지우기', JSON.stringify(p.slice(-2)) === '["aaa","ccc"]', JSON.stringify(p));
+
+// 2. Alt+Y 줄 뒤 지우기 (ccc 의 1번째 글자 뒤부터)
+await press('Control+End');
+await press('Home'); await press('ArrowRight');
+await press('Alt+y');
+p = await paras();
+check('Alt+Y 줄 뒤 지우기', p[p.length - 1] === 'c', JSON.stringify(p));
+
+// 3. Alt+Home / Alt+End (긴 문단에서 줄이 여러 개)
+await press('Enter');
+await page.keyboard.type('long '.repeat(60));
+const last = (await paras()).length - 1;
+const len = (await paras())[last].length;
+await press('ArrowUp');
+const midLine = await pos();
+await press('Alt+Home');
+let c = await pos();
+check('Alt+Home 문단 처음', c.paragraphIndex === last && c.charOffset === 0, JSON.stringify({ midLine: midLine.charOffset, c }));
+await press('Alt+End');
+c = await pos();
+check('Alt+End 문단 끝', c.paragraphIndex === last && c.charOffset === len, JSON.stringify({ len, c: c.charOffset }));
+// 대조: 일반 Home 은 줄 처음 (문단 처음 아님)
+await press('Home');
+c = await pos();
+check('대조: Home 은 줄 처음', c.charOffset > 0, String(c.charOffset));
+
+// 4. Ctrl+Y 여러 줄 문단의 마지막 줄 → 그 줄만 지움
+const before = (await paras())[last];
+await press('Control+y');
+const after = (await paras())[last] ?? '';
+check('Ctrl+Y 여러 줄 문단 끝 줄', after.length > 0 && after.length < before.length && before.startsWith(after), `${before.length}→${after.length}`);
+
+// 5. 문단 여백
+const ml0 = (await para(last)).marginLeftPx ?? 0;
+for (let i = 0; i < 3; i++) await press('Control+Alt+F6');
+const ml1 = (await para(last)).marginLeftPx ?? 0;
+check('Ctrl+Alt+F6 ×3 왼쪽 여백 +3pt', Math.abs((ml1 - ml0) * 0.75 - 3) < 0.05, `${ml0}px→${ml1}px`);
+await press('Control+Shift+E');
+const ml2 = (await para(last)).marginLeftPx ?? 0;
+check('Ctrl+Shift+E 왼쪽 여백 -1pt', Math.abs((ml2 - ml1) * 0.75 + 1) < 0.05, `${ml1}px→${ml2}px`);
+const mr0 = (await para(last)).marginRightPx ?? 0;
+await press('Control+F8');
+const pp = await para(last);
+check('Ctrl+F8 양쪽 여백 +1pt', Math.abs(((pp.marginRightPx ?? 0) - mr0) * 0.75 - 1) < 0.05 && Math.abs(((pp.marginLeftPx ?? 0) - ml2) * 0.75 - 1) < 0.05, JSON.stringify({ ml: pp.marginLeftPx, mr: pp.marginRightPx }));
+const fontPt = (await page.evaluate(() => window.__inputHandler.getCharProperties().fontSize)) / 100;
+await press('Control+F6');
+const ind = (await para(last)).indentPx ?? 0;
+check('Ctrl+F6 첫 줄 한 글자 들여쓰기', Math.abs(ind * 0.75 - fontPt) < 0.05, `${ind}px, 글자 ${fontPt}pt`);
+await press('Control+F5');
+const ind2 = (await para(last)).indentPx ?? 0;
+check('Ctrl+F5 다시 내어쓰기', Math.abs(ind2) < 0.05, `${ind2}px`);
+// 되돌리기
+await press('Control+z');
+check('Ctrl+Z 되돌리기', Math.abs(((await para(last)).indentPx ?? 0) * 0.75 - fontPt) < 0.05, 'indent 복원');
+
+// 6. 한 쪽 앞/뒤 — 쪽을 늘린다
+await press('Control+End');
+for (let i = 0; i < 80; i++) await press('Enter');
+const pages = await page.evaluate(() => window.__wasm.pageCount);
+await press('Control+Home');
+const pg = () => page.evaluate(() => window.__inputHandler.cursor.getRect().pageIndex);
+const pg0 = await pg();
+await press('Alt+PageDown');
+const pg1 = await pg();
+await press('Alt+PageUp');
+const pg2 = await pg();
+check('Alt+PgDn/PgUp 쪽 이동', pages >= 2 && pg0 === 0 && pg1 === 1 && pg2 === 0, JSON.stringify({ pages, pg0, pg1, pg2 }));
+
+// 7. Ctrl+Shift+Z 다시 실행은 여전히 동작
+await press('Control+z');
+const cnt1 = (await paras()).length;
+await press('Control+Shift+z');
+const cnt2 = (await paras()).length;
+check('Ctrl+Shift+Z 다시 실행', cnt2 !== cnt1, `${cnt1}→${cnt2}`);
+
+// 8. 표 셀 안: Ctrl+Y, Alt+Home/End
+await press('Control+End');
+await press('Enter');
+const t = await page.evaluate(() => {
+  const w = window.__wasm; const ih = window.__inputHandler;
+  const n = w.getParagraphCount(0) - 1;
+  const r = w.createTable(0, n, 0, 1, 1);
+  w.refreshLayout?.(); ih.afterEdit?.();
+  const cellPos = { sectionIndex: 0, paragraphIndex: r.paraIdx, charOffset: 0, parentParaIndex: r.paraIdx, controlIndex: r.controlIdx, cellIndex: 0, cellParaIndex: 0 };
+  ih.cursor.moveTo(cellPos); ih.updateCaret();
+  return r;
+});
+await press('End');
+await page.keyboard.type('x1'); await press('Enter'); await page.keyboard.type('x2'); await press('Enter'); await page.keyboard.type('x3');
+const cellTexts = () => page.evaluate((t) => { const w = window.__wasm; const n = w.getCellParagraphCount(0, t.paraIdx, t.controlIdx, 0); const o = []; for (let i = 0; i < n; i++) o.push(w.getTextInCell(0, t.paraIdx, t.controlIdx, 0, i, 0, w.getCellParagraphLength(0, t.paraIdx, t.controlIdx, 0, i))); return o; }, t);
+const c0 = await cellTexts();
+await press('ArrowUp');
+await press('Control+y');
+const c1 = await cellTexts();
+check('셀: Ctrl+Y 가운데 줄', JSON.stringify(c0) === '["x1","x2","x3"]' && JSON.stringify(c1) === '["x1","x3"]', JSON.stringify([c0, c1]));
+await press('Alt+End');
+let cp = await pos();
+check('셀: Alt+End 셀 문단 끝', cp.parentParaIndex === t.paraIdx && cp.charOffset === 2, JSON.stringify(cp));
+await press('Alt+Home');
+cp = await pos();
+check('셀: Alt+Home 셀 문단 처음', cp.parentParaIndex === t.paraIdx && cp.charOffset === 0, JSON.stringify(cp));
+
+for (const r of results) console.log(r.join(' | '));
+console.log('console errors/warnings:', logs.filter((l) => !/font|글꼴|Font/.test(l)).slice(0, 8));
+await browser.close();
+process.exit(results.every((r) => r[0] === 'PASS') ? 0 : 1);

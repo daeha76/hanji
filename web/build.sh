@@ -29,17 +29,31 @@ git -C "$SRC" sparse-checkout set --no-cone \
   '/rhwp-studio/' '/rhwp-shared/' '/npm/editor/' '/assets/fonts/' '/vendor/npm/' \
   '/src/renderer/square_gradient.sksl'
 
-# 1-1) OpenHWP 패치 (web/patches/*.patch). 이미 적용된 패치는 건너뛴다.
+# 1-1) OpenHWP 패치 (web/patches/*.patch, 번호 순서로 쌓인다)
 #  - 0001: 데스크톱 앱에서 한컴 한글(Windows) 원래 단축키 사용
-for patch in "$HERE"/patches/*.patch; do
-  [ -e "$patch" ] || continue
-  if git -C "$SRC" apply --reverse --check "$patch" 2>/dev/null; then
-    echo "패치 이미 적용됨: $(basename "$patch")"
-  else
+#  - 0002: 한컴 편집 동작(한 줄 지우기, 문단 처음/끝, 한 쪽 이동, 문단 여백 조절)
+#  패치가 서로 같은 파일을 고치므로 "이미 적용됨" 판정을 패치마다 하지 않는다. 모두 적용된 상태면
+#  그대로 두고, 아니면 에디터 소스를 태그 원본으로 되돌린 뒤 처음부터 다시 쌓는다.
+#  주의: .vendor 안에서 직접 고친 내용은 이때 사라진다. 고칠 것은 패치 파일로 남긴다.
+patches=("$HERE"/patches/*.patch)
+all_applied=1
+for ((i=${#patches[@]}-1; i>=0; i--)); do
+  if ! git -C "$SRC" apply --reverse --check "${patches[$i]}" 2>/dev/null; then all_applied=0; break; fi
+  # 위 패치를 임시로 걷어 낸 상태에서 다음(앞) 패치를 검사한다
+  git -C "$SRC" apply --reverse "${patches[$i]}"
+done
+# 검사하느라 걷어 낸 패치를 다시 쌓는다
+for ((j=i+1; j<${#patches[@]}; j++)); do git -C "$SRC" apply "${patches[$j]}"; done
+if [ "$all_applied" = 1 ]; then
+  echo "패치 이미 적용됨: ${#patches[@]}개"
+else
+  git -C "$SRC" checkout -- rhwp-studio
+  git -C "$SRC" clean -fdq -- rhwp-studio/src rhwp-studio/tests
+  for patch in "${patches[@]}"; do
     git -C "$SRC" apply "$patch"
     echo "패치 적용: $(basename "$patch")"
-  fi
-done
+  done
+fi
 
 # 2) WASM 엔진: npm 배포본을 ../pkg 자리에 둔다 (설치 스크립트 실행 안 함)
 if [ ! -f "$SRC/pkg/rhwp_bg.wasm" ]; then

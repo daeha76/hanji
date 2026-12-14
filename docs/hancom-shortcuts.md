@@ -22,6 +22,7 @@
 
 ### 읽는 법
 
+- 2026-12-15 이후 OpenHWP에서 새로 만든 기능은 **OpenHWP 구현(패치 번호)** 으로 표시한다(데스크톱 앱 전용).
 - 상태 4분류: **그대로 지원** / **다른 키로 옮겨짐** / **커맨드는 있으나 단축키 없음**(커맨드 id) / **기능 자체 없음**. 코드로 끝까지 확인 못 한 4건은 **미확인**.
 - "부분:"은 한컴 키 여러 개 중 일부만 연결된 경우(분류는 그대로 지원).
 - rhwp의 `Ctrl`은 `ctrlKey || metaKey`로 매칭돼, 맥에서는 `⌘`로도 눌린다(`matchShortcut`).
@@ -47,22 +48,22 @@
 | 이동/선택 | 오른쪽 단으로 | Ctrl+Alt+→ | **기능 자체 없음** | H20·H22·H24 | ⌃+⌥+→ |
 | 이동/선택 | 줄 처음으로 | Home | **그대로 지원** | H20·H22·H24 | ⌘+←/Home |
 | 이동/선택 | 줄 끝으로 | End | **그대로 지원** | H20·H22·H24 | ⌘+→/End |
-| 이동/선택 | 문단 처음으로 | Alt+Home | **기능 자체 없음** — Alt+Home/End가 일반 Home/End(줄 처음/끝)로 처리됨 | H20·H22·H24 | ⌥+⌘+←/⌥+Home |
-| 이동/선택 | 문단 끝으로 | Alt+End | **기능 자체 없음** — Alt+Home/End가 일반 Home/End(줄 처음/끝)로 처리됨 | H20·H22·H24 | ⌥+⌘+→/⌥+End |
+| 이동/선택 | 문단 처음으로 | Alt+Home | **OpenHWP 구현(패치 0002)** — nav:paragraph-start (표 셀 안 포함) | H20·H22·H24 | ⌥+⌘+←/⌥+Home |
+| 이동/선택 | 문단 끝으로 | Alt+End | **OpenHWP 구현(패치 0002)** — nav:paragraph-end (표 셀 안 포함) | H20·H22·H24 | ⌥+⌘+→/⌥+End |
 | 이동/선택 | 화면 첫 줄로 | Ctrl+Home | **기능 자체 없음** — 키 의미 다름: rhwp Ctrl+Home/End = 문서 처음/끝 | H20·H22·H24 | 미확인 |
 | 이동/선택 | 화면 끝줄로 | Ctrl+End | **기능 자체 없음** — 키 의미 다름: rhwp Ctrl+Home/End = 문서 처음/끝 | H20·H22·H24 | 미확인 |
 | 이동/선택 | 한 화면 앞으로 | Page Up | **그대로 지원** | H20·H22·H24 | 미확인 |
 | 이동/선택 | 한 화면 뒤로 | Page Down | **그대로 지원** | H20·H22·H24 | 미확인 |
-| 이동/선택 | 한 쪽 앞으로 | Alt+Page Up | **기능 자체 없음** — Alt+PgUp/PgDn 무처리 | H20·H22·H24 | ⌥+Page Up/⌘+⌥+↑ |
-| 이동/선택 | 한 쪽 뒤로 | Alt+Page Down | **기능 자체 없음** — Alt+PgUp/PgDn 무처리 | H20·H22·H24 | ⌥+Page Down/⌘+⌥+↓ |
+| 이동/선택 | 한 쪽 앞으로 | Alt+Page Up | **OpenHWP 구현(패치 0002)** — nav:page-prev | H20·H22·H24 | ⌥+Page Up/⌘+⌥+↑ |
+| 이동/선택 | 한 쪽 뒤로 | Alt+Page Down | **OpenHWP 구현(패치 0002)** — nav:page-next | H20·H22·H24 | ⌥+Page Down/⌘+⌥+↓ |
 | 이동/선택 | 문서의 처음으로 | Ctrl+Page Up | **다른 키로 옮겨짐** — Ctrl+Home / Ctrl+End (문서 처음/끝). Ctrl+PgUp/PgDn 무처리 | H20·H22·H24 | ⌘+Page Up/⌘+⇧+↑ |
 | 이동/선택 | 문서의 끝으로 | Ctrl+Page Down | **다른 키로 옮겨짐** — Ctrl+Home / Ctrl+End (문서 처음/끝). Ctrl+PgUp/PgDn 무처리 | H20·H22·H24 | ⌘+Page Down/⌘+⇧+↓ |
 | 편집 | 뒷글자 지우기 | Delete | **그대로 지원** | H20·H22·H24 | fn+Delete |
 | 편집 | 앞글자 지우기 | BackSpace | **그대로 지원** | H20·H22·H24 | Delete |
 | 편집 | 한 단어 지우기 | Ctrl+T/Ctrl+Delete | **그대로 지원** — 부분: Ctrl+Delete만. Ctrl+T 없음 | H20·H22·H24 | ⌘+T/⌘+Delete |
 | 편집 | 앞 단어 지우기 | Ctrl+BackSpace | **그대로 지원** — 맥: ⌥+Backspace=단어, ⌘+Backspace=줄 처음까지 삭제 | H20·H22·H24 | ⌃+Delete |
-| 편집 | 한 줄 지우기 | Ctrl+Y | **기능 자체 없음** — 키 충돌: rhwp Ctrl+Y = 다시 실행(edit:redo) | H20·H22·H24 | ⌃+Y |
-| 편집 | 줄 뒤 지우기 | Alt+Y | **기능 자체 없음** | H20·H22·H24 | ⌥+Y |
+| 편집 | 한 줄 지우기 | Ctrl+Y | **OpenHWP 구현(패치 0002)** — edit:delete-line. 데스크톱에서 Ctrl+Y 다시 실행은 뺌(다시 실행은 Ctrl+Shift+Z) | H20·H22·H24 | ⌃+Y |
+| 편집 | 줄 뒤 지우기 | Alt+Y | **OpenHWP 구현(패치 0002)** — edit:delete-to-line-end | H20·H22·H24 | ⌥+Y |
 | 파일 | 새 문서 | Alt+N | **그대로 지원** — file:new-doc | H20·H22·H24 | ⌘+N |
 | 파일 | 새 탭 | Ctrl+Alt+T | **기능 자체 없음** | H20·H22·H24 | 미확인 |
 | 파일 | 문서마당 | Ctrl+Alt+N | **기능 자체 없음** | H20·H22·H24 | ⌃+⌥+N |
@@ -234,14 +235,14 @@
 | 서식(글자) | 청록 글자 색 [글자를 블록으로 선택한 상태] | Ctrl+M,C | **기능 자체 없음** — 글자색 chord 없음. Ctrl+M은 rhwp에서 한컴 Ctrl+N 대체 chord로 점유 | H20·H22·H24 | ⌃+M,C |
 | 서식(글자) | 흰색 글자 색 [글자를 블록으로 선택한 상태] | Ctrl+M,W | **기능 자체 없음** — 글자색 chord 없음. Ctrl+M은 rhwp에서 한컴 Ctrl+N 대체 chord로 점유 | H20·H22·H24 | ⌃+M,W |
 | 서식(문단) | 빠른 내어쓰기 (두 번째 줄부터 현재 커서 위치에 맞추어 정렬) | Shift+Tab | **그대로 지원** — 본문 Shift+Tab = applyHangingIndentAtCursor | H20·H22·H24 | 미확인 |
-| 서식(문단) | 왼쪽 여백 줄이기 | Ctrl+Alt+F5/Ctrl+Shift+E | **기능 자체 없음** | H20·H22·H24 | ⌃+⌥+fn+F5 |
-| 서식(문단) | 왼쪽 여백 늘이기 | Ctrl+Alt+F6/Ctrl+Shift+G | **기능 자체 없음** | H20·H22·H24 | ⌃+⌥+fn+F6 |
-| 서식(문단) | 오른쪽 여백 늘이기 | Ctrl+Alt+F7/Ctrl+Shift+D | **기능 자체 없음** | H20·H22·H24 | ⌃+⌥+fn+F7 |
-| 서식(문단) | 오른쪽 여백 줄이기 | Ctrl+Alt+F8/Ctrl+Shift+F | **기능 자체 없음** | H20·H22·H24 | ⌃+⌥+fn+F8 |
-| 서식(문단) | 첫 줄 내어쓰기 | Ctrl+F5/Ctrl+Shift+O | **기능 자체 없음** | H20·H22·H24 | 미확인 |
-| 서식(문단) | 첫 줄 들여 쓰기 | Ctrl+F6/Ctrl+Shift+I | **기능 자체 없음** | H20·H22·H24 | ⌃+⌘+fn+F6 |
-| 서식(문단) | 양쪽 여백 줄이기 | Ctrl+F7 | **기능 자체 없음** | H20·H22·H24 | ⌃+⌘+fn+F7 |
-| 서식(문단) | 양쪽 여백 늘이기 | Ctrl+F8 | **기능 자체 없음** | H20·H22·H24 | ⌃+⌘+fn+F8 |
+| 서식(문단) | 왼쪽 여백 줄이기 | Ctrl+Alt+F5/Ctrl+Shift+E | **OpenHWP 구현(패치 0002)** — format:margin-left-decrease (1pt) | H20·H22·H24 | ⌃+⌥+fn+F5 |
+| 서식(문단) | 왼쪽 여백 늘이기 | Ctrl+Alt+F6/Ctrl+Shift+G | **OpenHWP 구현(패치 0002)** — format:margin-left-increase (1pt) | H20·H22·H24 | ⌃+⌥+fn+F6 |
+| 서식(문단) | 오른쪽 여백 늘이기 | Ctrl+Alt+F7/Ctrl+Shift+D | **OpenHWP 구현(패치 0002)** — format:margin-right-increase (1pt) | H20·H22·H24 | ⌃+⌥+fn+F7 |
+| 서식(문단) | 오른쪽 여백 줄이기 | Ctrl+Alt+F8/Ctrl+Shift+F | **OpenHWP 구현(패치 0002)** — format:margin-right-decrease (1pt) | H20·H22·H24 | ⌃+⌥+fn+F8 |
+| 서식(문단) | 첫 줄 내어쓰기 | Ctrl+F5/Ctrl+Shift+O | **OpenHWP 구현(패치 0002)** — format:outdent-first-line (한 글자) | H20·H22·H24 | 미확인 |
+| 서식(문단) | 첫 줄 들여 쓰기 | Ctrl+F6/Ctrl+Shift+I | **OpenHWP 구현(패치 0002)** — format:indent-first-line (한 글자) | H20·H22·H24 | ⌃+⌘+fn+F6 |
+| 서식(문단) | 양쪽 여백 줄이기 | Ctrl+F7 | **OpenHWP 구현(패치 0002)** — format:margin-both-decrease (1pt) | H20·H22·H24 | ⌃+⌘+fn+F7 |
+| 서식(문단) | 양쪽 여백 늘이기 | Ctrl+F8 | **OpenHWP 구현(패치 0002)** — format:margin-both-increase (1pt) | H20·H22·H24 | ⌃+⌘+fn+F8 |
 | 서식(문단) | 줄 간격 넓게 | Alt+Shift+Z/Ctrl+Shift+W | **그대로 지원** — 부분: Alt+Shift+Z만. Ctrl+Shift+W 미연결 (format:line-spacing-increase) | H20·H22·H24 | ⌃+⇧+W |
 | 서식(문단) | 줄 간격 좁게 | Alt+Shift+A/Ctrl+Shift+Q | **그대로 지원** — 부분: Alt+Shift+A만. Ctrl+Shift+Q 미연결 (format:line-spacing-decrease) | H20·H22·H24 | ⌃+⇧+Q |
 | 서식(문단) | 양쪽 정렬 | Ctrl+Shift+M | **그대로 지원** | H20·H22·H24 | ⌃+⇧+M |

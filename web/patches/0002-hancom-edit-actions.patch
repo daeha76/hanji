@@ -1,0 +1,455 @@
+diff --git a/rhwp-studio/src/command/commands/hancom.ts b/rhwp-studio/src/command/commands/hancom.ts
+new file mode 100644
+index 000000000..075426abe
+--- /dev/null
++++ b/rhwp-studio/src/command/commands/hancom.ts
+@@ -0,0 +1,35 @@
++/**
++ * 한컴 한글(Windows) 편집 커맨드 — OpenHWP 데스크톱 패치.
++ * 단축키는 desktop-shortcuts.ts 의 데스크톱 표에서만 연결한다(브라우저 Studio 키 표는 그대로).
++ */
++import type { CommandDef } from '../types';
++import type { HancomEditAction } from '@/engine/hancom-edit-actions';
++
++function hancomCommand(id: string, label: string, action: HancomEditAction, shortcut: string): CommandDef {
++  return {
++    id,
++    label,
++    shortcutLabel: shortcut,
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode,
++    execute(services) {
++      services.getInputHandler()?.hancomEditAction(action);
++    },
++  };
++}
++
++export const hancomCommands: CommandDef[] = [
++  hancomCommand('edit:delete-line', '한 줄 지우기', 'delete-line', 'Ctrl+Y'),
++  hancomCommand('edit:delete-to-line-end', '줄 뒤 지우기', 'delete-to-line-end', 'Alt+Y'),
++  hancomCommand('nav:paragraph-start', '문단 처음으로', 'paragraph-start', 'Alt+Home'),
++  hancomCommand('nav:paragraph-end', '문단 끝으로', 'paragraph-end', 'Alt+End'),
++  hancomCommand('nav:page-prev', '한 쪽 앞으로', 'page-prev', 'Alt+PageUp'),
++  hancomCommand('nav:page-next', '한 쪽 뒤로', 'page-next', 'Alt+PageDown'),
++  hancomCommand('format:margin-left-decrease', '왼쪽 여백 줄이기', 'margin-left-decrease', 'Ctrl+Alt+F5'),
++  hancomCommand('format:margin-left-increase', '왼쪽 여백 늘이기', 'margin-left-increase', 'Ctrl+Alt+F6'),
++  hancomCommand('format:margin-right-increase', '오른쪽 여백 늘이기', 'margin-right-increase', 'Ctrl+Alt+F7'),
++  hancomCommand('format:margin-right-decrease', '오른쪽 여백 줄이기', 'margin-right-decrease', 'Ctrl+Alt+F8'),
++  hancomCommand('format:margin-both-decrease', '양쪽 여백 줄이기', 'margin-both-decrease', 'Ctrl+F7'),
++  hancomCommand('format:margin-both-increase', '양쪽 여백 늘이기', 'margin-both-increase', 'Ctrl+F8'),
++  hancomCommand('format:outdent-first-line', '첫 줄 내어쓰기', 'outdent-first-line', 'Ctrl+F5'),
++  hancomCommand('format:indent-first-line', '첫 줄 들여 쓰기', 'indent-first-line', 'Ctrl+F6'),
++];
+diff --git a/rhwp-studio/src/command/desktop-shortcuts.ts b/rhwp-studio/src/command/desktop-shortcuts.ts
+index 9cc78d68e..6a5875f5d 100644
+--- a/rhwp-studio/src/command/desktop-shortcuts.ts
++++ b/rhwp-studio/src/command/desktop-shortcuts.ts
+@@ -24,6 +24,8 @@ export const desktopRemovedShortcuts: [ShortcutDef, string][] = [
+   [{ key: 'ㅇ', alt: true, shift: true }, 'format:align-distribute'],
+   // 한컴 Ctrl+0 은 스타일 10 적용이다(입력 처리기에서 Ctrl+숫자로 처리). 100% 보기는 Ctrl+G,Q.
+   [{ key: '0', ctrl: true }, 'view:zoom-100'],
++  // 한컴 Ctrl+Y 는 한 줄 지우기다. 다시 실행은 Ctrl+Shift+Z 로 그대로 남는다.
++  [{ key: 'y', ctrl: true }, 'edit:redo'],
+ ];
+ 
+ /** 데스크톱에서 추가하는 한컴 원래 키(기본 표보다 먼저 검사한다) */
+@@ -67,6 +69,32 @@ export const desktopExtraShortcuts: [ShortcutDef, string][] = [
+   // 표
+   [{ key: 'insert', alt: true }, 'table:insert-row-col'],
+ 
++  // 한 줄 지우기·줄 뒤 지우기
++  [{ key: 'y', code: 'KeyY', ctrl: true }, 'edit:delete-line'],
++  [{ key: 'y', code: 'KeyY', alt: true }, 'edit:delete-to-line-end'],
++
++  // 문단 처음/끝, 한 쪽 앞/뒤
++  [{ key: 'home', alt: true }, 'nav:paragraph-start'],
++  [{ key: 'end', alt: true }, 'nav:paragraph-end'],
++  [{ key: 'pageup', alt: true }, 'nav:page-prev'],
++  [{ key: 'pagedown', alt: true }, 'nav:page-next'],
++
++  // 문단 여백 (왼쪽·오른쪽 1pt, 양쪽 1pt, 첫 줄 한 글자)
++  [{ key: 'f5', ctrl: true, alt: true }, 'format:margin-left-decrease'],
++  [{ key: 'e', code: 'KeyE', ctrl: true, shift: true }, 'format:margin-left-decrease'],
++  [{ key: 'f6', ctrl: true, alt: true }, 'format:margin-left-increase'],
++  [{ key: 'g', code: 'KeyG', ctrl: true, shift: true }, 'format:margin-left-increase'],
++  [{ key: 'f7', ctrl: true, alt: true }, 'format:margin-right-increase'],
++  [{ key: 'd', code: 'KeyD', ctrl: true, shift: true }, 'format:margin-right-increase'],
++  [{ key: 'f8', ctrl: true, alt: true }, 'format:margin-right-decrease'],
++  [{ key: 'f', code: 'KeyF', ctrl: true, shift: true }, 'format:margin-right-decrease'],
++  [{ key: 'f7', ctrl: true }, 'format:margin-both-decrease'],
++  [{ key: 'f8', ctrl: true }, 'format:margin-both-increase'],
++  [{ key: 'f5', ctrl: true }, 'format:outdent-first-line'],
++  [{ key: 'o', code: 'KeyO', ctrl: true, shift: true }, 'format:outdent-first-line'],
++  [{ key: 'f6', ctrl: true }, 'format:indent-first-line'],
++  [{ key: 'i', code: 'KeyI', ctrl: true, shift: true }, 'format:indent-first-line'],
++
+   // 보기 (Shift+숫자판 +/-)
+   [{ key: '\u0000', code: 'NumpadAdd', shift: true }, 'view:zoom-in'],
+   [{ key: '\u0000', code: 'NumpadSubtract', shift: true }, 'view:zoom-out'],
+diff --git a/rhwp-studio/src/engine/hancom-edit-actions.ts b/rhwp-studio/src/engine/hancom-edit-actions.ts
+new file mode 100644
+index 000000000..3f590ea86
+--- /dev/null
++++ b/rhwp-studio/src/engine/hancom-edit-actions.ts
+@@ -0,0 +1,215 @@
++/**
++ * 한컴 한글(Windows) 편집 동작 중 rhwp-studio에 없던 것 (OpenHWP 데스크톱 패치).
++ *
++ * - 한 줄 지우기(Ctrl+Y), 줄 뒤 지우기(Alt+Y)
++ * - 문단 처음/끝으로(Alt+Home/End), 한 쪽 앞/뒤로(Alt+PgUp/PgDn)
++ * - 문단 여백 조절(왼쪽·오른쪽·양쪽 여백 1pt, 첫 줄 들여쓰기/내어쓰기 한 글자)
++ *
++ * 출처: 한컴 도움말 「단축키 일람」, 「문단 여백 바꾸기」(1pt씩), 「들여쓰기와 내어쓰기」(한 글자씩).
++ * 본문과 표 셀(글상자 포함) 문맥만 다룬다. 머리말/꼬리말·각주 편집 중에는 동작하지 않는다.
++ */
++import type { DocumentPosition, ParaProperties } from '../core/types.ts';
++import { paragraphLengthFromPt } from '../core/paragraph-spacing.ts';
++
++export type HancomEditAction =
++  | 'delete-line'
++  | 'delete-to-line-end'
++  | 'paragraph-start'
++  | 'paragraph-end'
++  | 'page-prev'
++  | 'page-next'
++  | 'margin-left-decrease'
++  | 'margin-left-increase'
++  | 'margin-right-decrease'
++  | 'margin-right-increase'
++  | 'margin-both-decrease'
++  | 'margin-both-increase'
++  | 'indent-first-line'
++  | 'outdent-first-line';
++
++const PX_TO_PT = 72 / 96;
++
++type ParaLengthKey = 'marginLeft' | 'marginRight' | 'indent';
++
++/** 현재 문단 길이 값을 pt로 읽는다 (표시용 px → pt, 소수 둘째 자리 반올림). */
++function currentPt(p: ParaProperties, key: ParaLengthKey): number {
++  const px = (key === 'marginLeft' ? p.marginLeftPx ?? p.marginLeft
++    : key === 'marginRight' ? p.marginRightPx ?? p.marginRight
++      : p.indentPx ?? p.indent) ?? 0;
++  return Math.round(px * PX_TO_PT * 100) / 100;
++}
++
++/**
++ * 문단 여백 단축키가 적용할 문단 모양 변경값(저장 단위)을 계산한다.
++ * fontSizePt는 첫 줄 들여쓰기/내어쓰기의 "한 글자" 폭으로 쓴다.
++ */
++export function paraLengthChange(
++  action: HancomEditAction,
++  props: ParaProperties,
++  fontSizePt: number,
++): Partial<Record<ParaLengthKey, number>> | null {
++  const deltas: Partial<Record<ParaLengthKey, number>> = {};
++  switch (action) {
++    case 'margin-left-decrease': deltas.marginLeft = -1; break;
++    case 'margin-left-increase': deltas.marginLeft = 1; break;
++    case 'margin-right-decrease': deltas.marginRight = -1; break;
++    case 'margin-right-increase': deltas.marginRight = 1; break;
++    case 'margin-both-decrease': deltas.marginLeft = -1; deltas.marginRight = -1; break;
++    case 'margin-both-increase': deltas.marginLeft = 1; deltas.marginRight = 1; break;
++    case 'indent-first-line': deltas.indent = fontSizePt; break;
++    case 'outdent-first-line': deltas.indent = -fontSizePt; break;
++    default: return null;
++  }
++  const change: Partial<Record<ParaLengthKey, number>> = {};
++  for (const [key, delta] of Object.entries(deltas) as [ParaLengthKey, number][]) {
++    change[key] = paragraphLengthFromPt(Math.round((currentPt(props, key) + delta) * 100) / 100);
++  }
++  return change;
++}
++
++/** 같은 컨테이너(본문 구역 또는 셀) 안에서 문단 번호만 바꾼 위치 */
++function samePlaceInParagraph(pos: DocumentPosition, paraIdx: number, charOffset: number): DocumentPosition {
++  if ((pos.cellPath?.length ?? 0) > 0) {
++    const path = pos.cellPath!;
++    return {
++      ...pos,
++      paragraphIndex: paraIdx,
++      cellParaIndex: paraIdx,
++      cellPath: path.map((e, i) => (i < path.length - 1 ? e : { ...e, cellParaIndex: paraIdx })),
++      charOffset,
++    };
++  }
++  if (pos.parentParaIndex !== undefined) {
++    return { ...pos, paragraphIndex: paraIdx, cellParaIndex: paraIdx, charOffset };
++  }
++  return { ...pos, paragraphIndex: paraIdx, charOffset };
++}
++
++/** 컨테이너 안 현재 문단 번호, 문단 길이, 문단 수 */
++function paragraphInfo(this: any, pos: DocumentPosition): { idx: number; length: number; count: number } {
++  const wasm = this.wasm;
++  const sec = pos.sectionIndex;
++  if ((pos.cellPath?.length ?? 0) > 0 && pos.parentParaIndex !== undefined) {
++    const path = pos.cellPath!;
++    const idx = path[path.length - 1].cellParaIndex;
++    return {
++      idx,
++      length: wasm.getCellParagraphLengthByPath(sec, pos.parentParaIndex, JSON.stringify(path)),
++      count: wasm.getCellParagraphCountByPath(sec, pos.parentParaIndex, JSON.stringify(path)),
++    };
++  }
++  if (pos.parentParaIndex !== undefined) {
++    const idx = pos.cellParaIndex!;
++    return {
++      idx,
++      length: wasm.getCellParagraphLength(sec, pos.parentParaIndex, pos.controlIndex!, pos.cellIndex!, idx),
++      count: wasm.getCellParagraphCount(sec, pos.parentParaIndex, pos.controlIndex!, pos.cellIndex!),
++    };
++  }
++  return {
++    idx: pos.paragraphIndex,
++    length: wasm.getParagraphLength(sec, pos.paragraphIndex),
++    count: wasm.getParagraphCount(sec),
++  };
++}
++
++function isPlainTextContext(this: any): boolean {
++  const c = this.cursor;
++  return !c.isInHeaderFooter() && !c.isInFootnote()
++    && !c.isInCellSelectionMode() && !c.isInTableObjectSelection() && !c.isInPictureObjectSelection();
++}
++
++/** 한 줄 지우기: 커서가 있는 줄 전체. 문단의 마지막 줄이면 문단 나눔까지 지워 아래 문단을 끌어올린다. */
++function deleteLine(this: any): void {
++  const c = this.cursor;
++  c.clearSelection();
++  c.moveToLineStart();
++  c.setAnchor();
++  c.moveToLineEnd();
++  const pos: DocumentPosition = c.getPosition();
++  const info = paragraphInfo.call(this, pos);
++  if (pos.charOffset >= info.length && info.idx + 1 < info.count) {
++    c.moveTo(samePlaceInParagraph(pos, info.idx + 1, 0));
++  }
++  if (isEmptySelection(c.getSelection())) {
++    c.clearSelection();
++  } else {
++    this.deleteSelection();
++  }
++  this.updateCaret();
++}
++
++function isEmptySelection(sel: { anchor: DocumentPosition; focus: DocumentPosition } | null): boolean {
++  if (!sel) return true;
++  const a = sel.anchor;
++  const b = sel.focus;
++  return a.paragraphIndex === b.paragraphIndex && a.charOffset === b.charOffset
++    && a.cellParaIndex === b.cellParaIndex;
++}
++
++/** 줄 뒤 지우기: 커서부터 그 줄 끝까지 (문단 나눔은 남긴다) */
++function deleteToLineEnd(this: any): void {
++  const c = this.cursor;
++  if (c.hasSelection()) c.clearSelection();
++  c.setAnchor();
++  c.moveToLineEnd();
++  if (isEmptySelection(c.getSelection())) c.clearSelection();
++  else this.deleteSelection();
++  this.updateCaret();
++}
++
++function moveToParagraphEdge(this: any, edge: -1 | 1): void {
++  const c = this.cursor;
++  c.clearSelection();
++  const pos: DocumentPosition = c.getPosition();
++  const info = paragraphInfo.call(this, pos);
++  c.moveTo(samePlaceInParagraph(pos, info.idx, edge < 0 ? 0 : info.length));
++  c.resetPreferredX();
++  this.updateCaret();
++}
++
++/** 한 쪽 앞/뒤로: 이전/다음 쪽의 첫 문단 처음으로 커서를 옮기고 그 쪽 위를 화면에 맞춘다. */
++function moveByPage(this: any, direction: -1 | 1): void {
++  const rect = this.cursor.getRect?.();
++  if (!rect || rect.pageIndex === undefined) return;
++  const target = rect.pageIndex + direction;
++  if (target < 0 || target >= this.wasm.pageCount) return;
++  const found = this.wasm.getPositionOfPage(target);
++  if (!found?.ok) return;
++  const sec = found.sec!;
++  const para = found.para!;
++  // 표가 쪽의 첫 항목이면 상위 문단에 커서를 둘 수 없다 — 가까운 문단을 찾는다(이동 대화상자와 같은 규칙).
++  const tries: [number, number][] = [[para, found.charOffset ?? 0]];
++  for (let d = 1; d <= 5; d++) tries.push([para + d, 0]);
++  for (const [p, off] of tries) {
++    if (this.moveCursorTo({ sectionIndex: sec, paragraphIndex: p, charOffset: off })) {
++      this.viewportManager?.setScrollTop?.(this.virtualScroll.getPageOffset(target));
++      return;
++    }
++  }
++}
++
++function adjustParaLengths(this: any, action: HancomEditAction): void {
++  const props: ParaProperties = this.getParaProperties();
++  const fontSize = this.getCharPropertiesAtCursor?.()?.fontSize ?? 1000;
++  const change = paraLengthChange(action, props, fontSize / 100);
++  if (change) this.applyParaFormat(change);
++}
++
++/** InputHandler 에서 호출한다 (this = InputHandler). */
++export function runHancomEditAction(this: any, action: HancomEditAction): void {
++  if (!isPlainTextContext.call(this)) return;
++  try {
++    switch (action) {
++      case 'delete-line': deleteLine.call(this); break;
++      case 'delete-to-line-end': deleteToLineEnd.call(this); break;
++      case 'paragraph-start': moveToParagraphEdge.call(this, -1); break;
++      case 'paragraph-end': moveToParagraphEdge.call(this, 1); break;
++      case 'page-prev': moveByPage.call(this, -1); break;
++      case 'page-next': moveByPage.call(this, 1); break;
++      default: adjustParaLengths.call(this, action); break;
++    }
++  } catch (err) {
++    console.warn('[OpenHWP] 한컴 편집 동작 실패:', action, err);
++  }
++}
+diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
+index 032280ce0..a5ef3d7f2 100755
+--- a/rhwp-studio/src/engine/input-handler-keyboard.ts
++++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
+@@ -1214,7 +1214,8 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+   }
+ 
+   // ─── F5 블록 선택 모드 진입/해제 ────────────────────────────────
+-  if (e.key === 'F5') {
++  // 데스크톱: Ctrl+F5(첫 줄 내어쓰기)·Ctrl+Alt+F5(왼쪽 여백 줄이기)는 아래 Ctrl 단축키로 보낸다.
++  if (e.key === 'F5' && !(nativeDesktop && (e.ctrlKey || e.metaKey || e.altKey))) {
+     e.preventDefault();
+     if (this.cursor.isInCell() && !this.cursor.isInTextBox()) {
+       if (this.cursor.isInCellSelectionMode()) {
+diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
+index 4d6cc5958..fe3bc002d 100644
+--- a/rhwp-studio/src/engine/input-handler.ts
++++ b/rhwp-studio/src/engine/input-handler.ts
+@@ -66,6 +66,7 @@ import { emitHeaderFooterModeChanged } from './header-footer-mode';
+ import { CellBlockLetterImeGuard } from '@/command/contextual-shortcut';
+ import { ImeNavigationGuard } from './ime-navigation-guard';
+ import { atOtherSelectedField, fieldInfoAt, selectedFieldAt, type F11Field } from './control-place';
++import { runHancomEditAction, type HancomEditAction } from './hancom-edit-actions';
+ 
+ const SVG_NS = 'http://www.w3.org/2000/svg';
+ const DRAG_SCROLL_EDGE_PX = 48;
+@@ -6241,6 +6242,11 @@ export class InputHandler {
+     this.applyParaFormat({ alignment: align });
+   }
+ 
++  /** 한컴 편집 동작 (OpenHWP 데스크톱: 한 줄 지우기·문단 처음/끝·한 쪽 이동·문단 여백) */
++  hancomEditAction(action: HancomEditAction): void {
++    runHancomEditAction.call(this, action);
++  }
++
+   /** 줄 간격 적용 (커맨드 시스템용, Percent 타입) */
+   setLineSpacing(value: number): void {
+     this.applyParaFormat({ lineSpacing: value, lineSpacingType: 'Percent' });
+diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
+index b0079fb7a..0495c493e 100644
+--- a/rhwp-studio/src/main.ts
++++ b/rhwp-studio/src/main.ts
+@@ -47,6 +47,7 @@ import { insertCommands } from '@/command/commands/insert';
+ import { tableCommands } from '@/command/commands/table';
+ import { pageCommands } from '@/command/commands/page';
+ import { toolCommands } from '@/command/commands/tool';
++import { hancomCommands } from '@/command/commands/hancom';
+ import { installPwaFileHandling, type FileHandlingWindowLike } from '@/command/pwa-file-handling';
+ import {
+   isSupportedDocumentFileName,
+@@ -430,6 +431,7 @@ registry.registerAll(insertCommands);
+ registry.registerAll(tableCommands);
+ registry.registerAll(pageCommands);
+ registry.registerAll(toolCommands);
++registry.registerAll(hancomCommands);
+ 
+ /**
+  * embed 프로파일의 메뉴·도구막대 정리 — index.html은 그대로 두고 부트 시 런타임에
+diff --git a/rhwp-studio/tests/desktop-shortcuts.test.ts b/rhwp-studio/tests/desktop-shortcuts.test.ts
+index 4a479d3ef..da1c977cd 100644
+--- a/rhwp-studio/tests/desktop-shortcuts.test.ts
++++ b/rhwp-studio/tests/desktop-shortcuts.test.ts
+@@ -81,3 +81,36 @@ test('맥 라벨: 연속 키와 ⌘ 충돌 키는 ⌃로 표시', () => {
+   assert.equal(usesControlOnMac('Ctrl+Shift+R'), false);
+   assert.equal(usesControlOnMac('Ctrl+S'), false);
+ });
++
++test('한컴 편집 키: 한 줄 지우기·문단/쪽 이동·문단 여백', () => {
++  const cases: [KeyInput, string][] = [
++    [{ key: 'y', code: 'KeyY', ctrlKey: true }, 'edit:delete-line'],
++    [{ key: 'ㅛ', code: 'KeyY', ctrlKey: true }, 'edit:delete-line'],
++    [{ key: '¥', code: 'KeyY', altKey: true }, 'edit:delete-to-line-end'],
++    [{ key: 'Home', code: 'Home', altKey: true }, 'nav:paragraph-start'],
++    [{ key: 'End', code: 'End', altKey: true }, 'nav:paragraph-end'],
++    [{ key: 'PageUp', code: 'PageUp', altKey: true }, 'nav:page-prev'],
++    [{ key: 'PageDown', code: 'PageDown', altKey: true }, 'nav:page-next'],
++    [{ key: 'F5', code: 'F5', ctrlKey: true, altKey: true }, 'format:margin-left-decrease'],
++    [{ key: 'E', code: 'KeyE', ctrlKey: true, shiftKey: true }, 'format:margin-left-decrease'],
++    [{ key: 'F6', code: 'F6', ctrlKey: true, altKey: true }, 'format:margin-left-increase'],
++    [{ key: 'G', code: 'KeyG', ctrlKey: true, shiftKey: true }, 'format:margin-left-increase'],
++    [{ key: 'F7', code: 'F7', ctrlKey: true, altKey: true }, 'format:margin-right-increase'],
++    [{ key: 'D', code: 'KeyD', ctrlKey: true, shiftKey: true }, 'format:margin-right-increase'],
++    [{ key: 'F8', code: 'F8', ctrlKey: true, altKey: true }, 'format:margin-right-decrease'],
++    [{ key: 'F', code: 'KeyF', ctrlKey: true, shiftKey: true }, 'format:margin-right-decrease'],
++    [{ key: 'F7', code: 'F7', ctrlKey: true }, 'format:margin-both-decrease'],
++    [{ key: 'F8', code: 'F8', ctrlKey: true }, 'format:margin-both-increase'],
++    [{ key: 'F5', code: 'F5', ctrlKey: true }, 'format:outdent-first-line'],
++    [{ key: 'O', code: 'KeyO', ctrlKey: true, shiftKey: true }, 'format:outdent-first-line'],
++    [{ key: 'F6', code: 'F6', ctrlKey: true }, 'format:indent-first-line'],
++    [{ key: 'I', code: 'KeyI', ctrlKey: true, shiftKey: true }, 'format:indent-first-line'],
++  ];
++  for (const [input, cmd] of cases) {
++    assert.equal(matchShortcut(key(input), desktop, 'other'), cmd, JSON.stringify(input));
++  }
++  // 다시 실행은 Ctrl+Shift+Z 로 남고, 브라우저 실행의 Ctrl+Y 다시 실행도 그대로다
++  assert.equal(matchShortcut(key({ key: 'Z', code: 'KeyZ', ctrlKey: true, shiftKey: true }), desktop, 'other'), 'edit:redo');
++  assert.equal(matchShortcut(key({ key: 'y', code: 'KeyY', ctrlKey: true }), browser, 'other'), 'edit:redo');
++  assert.equal(matchShortcut(key({ key: 'Home', code: 'Home', altKey: true }), browser, 'other'), null);
++});
+diff --git a/rhwp-studio/tests/hancom-edit-actions.test.ts b/rhwp-studio/tests/hancom-edit-actions.test.ts
+new file mode 100644
+index 000000000..a7f6b5b64
+--- /dev/null
++++ b/rhwp-studio/tests/hancom-edit-actions.test.ts
+@@ -0,0 +1,42 @@
++// 한컴 문단 여백 단축키(OpenHWP 데스크톱 패치)의 변경값 계산 검사.
++// 근거: 한컴 도움말 「문단 여백 바꾸기」(왼쪽·오른쪽 여백 1pt씩), 「들여쓰기와 내어쓰기」(첫 줄 한 글자씩).
++import test from 'node:test';
++import assert from 'node:assert/strict';
++
++import { paraLengthChange } from '../src/engine/hancom-edit-actions.ts';
++import { paragraphLengthFromPt } from '../src/core/paragraph-spacing.ts';
++
++const pt = (v: number) => v * 96 / 72; // pt → 표시 px
++
++test('왼쪽·오른쪽 여백은 1pt씩 바뀐다', () => {
++  const props = { marginLeftPx: pt(10), marginRightPx: pt(0) };
++  assert.deepEqual(paraLengthChange('margin-left-increase', props, 10), { marginLeft: paragraphLengthFromPt(11) });
++  assert.deepEqual(paraLengthChange('margin-left-decrease', props, 10), { marginLeft: paragraphLengthFromPt(9) });
++  assert.deepEqual(paraLengthChange('margin-right-increase', props, 10), { marginRight: paragraphLengthFromPt(1) });
++  assert.deepEqual(paraLengthChange('margin-right-decrease', props, 10), { marginRight: paragraphLengthFromPt(-1) });
++});
++
++test('양쪽 여백은 왼쪽과 오른쪽을 함께 1pt 바꾼다', () => {
++  const props = { marginLeftPx: pt(5), marginRightPx: pt(7) };
++  assert.deepEqual(paraLengthChange('margin-both-increase', props, 10),
++    { marginLeft: paragraphLengthFromPt(6), marginRight: paragraphLengthFromPt(8) });
++  assert.deepEqual(paraLengthChange('margin-both-decrease', props, 10),
++    { marginLeft: paragraphLengthFromPt(4), marginRight: paragraphLengthFromPt(6) });
++});
++
++test('첫 줄 들여쓰기/내어쓰기는 글자 크기만큼 바뀐다', () => {
++  assert.deepEqual(paraLengthChange('indent-first-line', { indentPx: 0 }, 10), { indent: paragraphLengthFromPt(10) });
++  assert.deepEqual(paraLengthChange('outdent-first-line', { indentPx: 0 }, 12), { indent: paragraphLengthFromPt(-12) });
++  // 들여쓴 문단에 내어쓰기를 누르면 한 글자만큼 되돌아온다
++  assert.deepEqual(paraLengthChange('outdent-first-line', { indentPx: pt(10) }, 10), { indent: paragraphLengthFromPt(0) });
++});
++
++test('표시 px 의 부동소수 오차가 저장값에 남지 않는다', () => {
++  // 10.5pt = 14px 근처 값
++  const change = paraLengthChange('margin-left-increase', { marginLeftPx: 14.000000001 }, 10);
++  assert.deepEqual(change, { marginLeft: paragraphLengthFromPt(11.5) });
++});
++
++test('여백 동작이 아니면 변경값이 없다', () => {
++  assert.equal(paraLengthChange('delete-line', {}, 10), null);
++});
