@@ -1,7 +1,7 @@
-# XcodeGen 설정 — `cd app && xcodegen` 으로 HwpEditor.xcodeproj 생성 (생성물은 git 제외)
-name: HwpEditor
+# XcodeGen 설정 — `cd app && xcodegen` 으로 OpenHWP.xcodeproj 생성 (생성물은 git 제외)
+name: OpenHWP
 options:
-  bundleIdPrefix: dev.hwpeditor
+  bundleIdPrefix: dev.openhwp
   deploymentTarget:
     macOS: "14.0"
   createIntermediateGroups: true
@@ -39,11 +39,11 @@ aggregateTargets:
       ENABLE_USER_SCRIPT_SANDBOXING: NO
 
 targets:
-  HwpEditor:
+  OpenHWP:
     type: application
     platform: macOS
     sources:
-      - HwpEditor
+      - OpenHWP
       - path: ../web/dist/studio
         type: folder
         buildPhase: resources
@@ -53,18 +53,18 @@ targets:
         buildPhase: resources
     dependencies:
       - target: CoreLib
-      - target: HwpQuickLook
+      - target: OpenHWPQuickLook
       - package: HwpKit
     settings:
       base:
-        PRODUCT_NAME: HwpEditor
-        PRODUCT_BUNDLE_IDENTIFIER: dev.hwpeditor.HwpEditor
-        INFOPLIST_FILE: HwpEditor/Info.plist
-        CODE_SIGN_ENTITLEMENTS: HwpEditor/HwpEditor.entitlements
+        PRODUCT_NAME: OpenHWP
+        PRODUCT_BUNDLE_IDENTIFIER: dev.openhwp.OpenHWP
+        INFOPLIST_FILE: OpenHWP/Info.plist
+        CODE_SIGN_ENTITLEMENTS: OpenHWP/OpenHWP.entitlements
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         GENERATE_INFOPLIST_FILE: NO
 
-  HwpQuickLook:
+  OpenHWPQuickLook:
     type: app-extension
     platform: macOS
     sources:
@@ -75,7 +75,7 @@ targets:
       - sdk: Quartz.framework
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.hwpeditor.HwpEditor.QuickLook
+        PRODUCT_BUNDLE_IDENTIFIER: dev.openhwp.OpenHWP.QuickLook
         INFOPLIST_FILE: QuickLook/Info.plist
         CODE_SIGN_ENTITLEMENTS: QuickLook/QuickLook.entitlements
         GENERATE_INFOPLIST_FILE: NO

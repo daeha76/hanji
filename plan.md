@@ -1,8 +1,8 @@
-# HWP/HWPX 맥 에디터 — 구현 계획
+# OpenHWP — 맥용 HWP/HWPX 에디터 구현 계획
 
 - STATUS: **APPROVED** (2026-12-14, D1·D2·D3·D7 사용자 확정. 나머지 결정은 기본값으로 진행)
 - 작성: 2026-12-14 (월) 21:31~ KST, 회의 중 자율 진행분
-- 위치: `~/github.com/hwp-editor-mac` (로컬 git만, 원격 없음)
+- 위치: `~/github.com/openhwp` (로컬 git만, 원격 없음)
 
 > 비유: HWP 파일은 잠긴 서류함이고, 엔진은 열쇠 겸 서류 정리 담당자예요. 우리는 그 담당자를
 > 맥 앱이라는 사무실에 앉히는 일을 해요. 열쇠를 새로 깎는 게 아니라, 검증된 열쇠(rhwp)를
@@ -52,13 +52,13 @@
 ## 2. 전체 구조
 
 ```
-hwp-editor-mac/
+openhwp/
 ├─ core/            Rust: rhwp 감싸는 C ABI 정적 라이브러리 (hwpcore)
 │   ├─ src/lib.rs     열기·렌더·편집·검증 저장 (FFI 경계에서 panic 차단)
 │   └─ tests/         오픈소스 샘플 왕복 테스트
 ├─ web/             rhwp-studio v0.9.2 빌드 산출물 + @rhwp/core 0.9.2 WASM (외부 CDN 끔)  ← npm 의존성 설치 후
 ├─ app/             Swift/AppKit
-│   ├─ HwpEditor.app       NSDocument 기반 에디터 (WKWebView + rhwp-studio)
+│   ├─ OpenHWP.app       NSDocument 기반 에디터 (WKWebView + rhwp-studio)
 │   ├─ QuickLook ext       스페이스바 미리보기 (hwpcore로 SVG 렌더)
 │   └─ Thumbnail ext       Finder 썸네일 (선택)
 └─ plan.md
@@ -160,9 +160,9 @@ hwp-editor-mac/
 | D5 | 한컴 호환성 검증 | 패러렐즈에서 저장본 몇 개를 직접 열어 확인 | 생략 |
 | D6 | 배포용·암호 문서 | 읽기 전용 | 편집 허용 |
 | D7 | 프로젝트 생성 도구 | ✅ **확정: XcodeGen** | — |
-| D8 | 앱 이름 | 가칭 `HwpEditor` | 자유 |
+| D8 | 앱 이름 | ✅ **확정: OpenHWP** (상표 안내는 rhwp처럼 앱 정보 창·README에 표기) | — |
 | D9 | 샘플 | 오픈소스 저장소 샘플만 (**기본값**) | 개인 파일 추가(로컬 전용) |
-| D10 | 저장소 위치 | `~/github.com/hwp-editor-mac`, 로컬 git만 (**기본값**) | GitHub 원격 생성 |
+| D10 | 저장소 위치 | `~/github.com/openhwp`, 로컬 git만 (**기본값**) | GitHub 원격 생성 |
 
 ---
 
@@ -240,12 +240,26 @@ cd core && cargo build --release && cd ../app && swift test
 - `app/project.yml`(XcodeGen): 앱 + Quick Look 확장 + 코어 빌드 단계(CoreLib). 팀 서명 자동, 강화 런타임
 - 앱: 사용자 정의 스킴으로 에디터 묶음 제공, 외부 네트워크 차단 규칙, 데스크톱 연동 브리지, NSDocument 저장(코어 검증 → `.orig` 백업 → 원자적 쓰기 → 에디터에 saved 통보), 새 문서 기본 HWPX
 - Quick Look: 앞 5쪽 SVG를 `<img>`로 감싼 HTML(스크립트 실행 차단). `pluginkit`에 등록 확인
-- 자동 점검: `HwpEditor --selftest <입력> <출력>` — 실제 앱 경로로 에디터 로딩·불러오기·저장 바이트·검증·쓰기. sample1.hwpx, merging-cell.hwp, Table.hwpx, blank.hwp 모두 PASS
+- 자동 점검: `OpenHWP --selftest <입력> <출력>` — 실제 앱 경로로 에디터 로딩·불러오기·저장 바이트·검증·쓰기. sample1.hwpx, merging-cell.hwp, Table.hwpx, blank.hwp 모두 PASS
 
 남은 것
 1. **불러오기가 느림:** 10~20KB 문서도 3~4초, 첫 실행은 12초. 원인 조사 필요(글꼴 로딩 대기 추정)
 2. 화면 조작 확인이 아직 안 됨: ⌘S 저장 대화상자, `.orig` 백업, 버전 기록, Quick Look 실제 표시. 자동 점검은 NSDocument를 거치지 않음
 3. 저장본이 원본과 같은 내용인지(텍스트) 비교를 자동 점검에 추가
 4. ~~Release 빌드 크기~~ ✅ 103MB (Debug 167MB → 안 쓰는 코드·심볼 제거). 코어가 앱 본체와 Quick Look 확장에 하나씩(각 17MB) 들어가 있음 → 공유 프레임워크로 합치면 약 17MB 더 줄일 수 있음. 코어 유니버설(x86_64) 빌드는 배포 단계에서
-6. **더블클릭 연결:** 임시 폴더에 둔 앱은 macOS가 열기 후보에서 제외함 → `~/Applications/HwpEditor.app`에 설치하니 후보로 등록됨. 현재 기본 앱은 패러렐즈 "한글 2022"
+6. **더블클릭 연결:** 임시 폴더에 둔 앱은 macOS가 열기 후보에서 제외함 → `~/Applications/OpenHWP.app`에 설치하니 후보로 등록됨. 현재 기본 앱은 패러렐즈 "한글 2022"
 5. 한컴 호환성(D5): 저장본을 패러렐즈 한글에서 열어 보기
+
+## 12. 윈도우 지원 (검토, 미착수)
+
+재사용 가능한 부분과 새로 만들어야 하는 부분
+| 부분 | 윈도우에서 | 비고 |
+|---|---|---|
+| Rust 코어(`core/`, 검증 저장) | 그대로 사용 | Windows용으로 다시 빌드만 |
+| 에디터 화면(`web/dist/studio`) | 그대로 사용 | WebView2(윈10/11 기본 탑재)에서 실행 |
+| 맥 앱 껍데기(Swift/AppKit, NSDocument) | 새로 작성 | 맥 전용 |
+| Quick Look 미리보기 | 새로 작성 | 탐색기 미리보기 처리기(COM) — 별도 작업 |
+| 서명 | 새로 준비 | Developer ID는 맥 전용. 윈도우 코드 서명 인증서 필요 |
+
+권고 방식: **Tauri 2**(Rust + 시스템 WebView). 코어가 Rust라 FFI 없이 바로 연결되고, 같은 껍데기로 맥·윈도우·리눅스를 함께 낼 수 있음. 다만 맥은 지금의 네이티브 앱(버전 기록, Quick Look, 자동 저장)이 더 잘 맞으므로 맥 앱은 유지하고 윈도우만 Tauri로 만드는 것을 권장.
+예상 작업량: S3 수준(껍데기 + 열기/저장/검증/백업), 탐색기 미리보기는 그다음.

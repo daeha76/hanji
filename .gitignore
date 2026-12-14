@@ -13,4 +13,4 @@ web/.vendor/
 web/dist/
 
 # XcodeGen 생성물 (app/project.yml 로 재생성)
-app/HwpEditor.xcodeproj/
+app/OpenHWP.xcodeproj/

@@ -30,7 +30,7 @@ enum MainMenu {
     private static func appMenu() -> NSMenu {
         let name = ProcessInfo.processInfo.processName
         let menu = NSMenu(title: name)
-        menu.addItem(item("\(name)에 관하여", #selector(NSApplication.orderFrontStandardAboutPanel(_:))))
+        menu.addItem(item("\(name)에 관하여", #selector(AppDelegate.showAbout(_:))))
         menu.addItem(.separator())
         menu.addItem(item("\(name) 가리기", #selector(NSApplication.hide(_:)), "h"))
         menu.addItem(item("기타 가리기", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]))

@@ -60,6 +60,6 @@ enum NetworkBlock {
 
     static func ruleList() async throws -> WKContentRuleList? {
         try await WKContentRuleListStore.default()
-            .compileContentRuleList(forIdentifier: "hwp-editor-block-network", encodedContentRuleList: rules)
+            .compileContentRuleList(forIdentifier: "openhwp-block-network", encodedContentRuleList: rules)
     }
 }

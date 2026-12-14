@@ -1,6 +1,6 @@
 // 화면 조작 없이 실제 앱 경로(에디터 로딩 → 문서 불러오기 → 저장 바이트 받기 → 코어 검증 → 쓰기)를
 // 끝까지 돌려 보는 자동 점검 모드.
-//   HwpEditor --selftest <입력.hwp|hwpx> <출력 경로>
+//   OpenHWP --selftest <입력.hwp|hwpx> <출력 경로>
 // 결과는 표준 출력에 한 줄씩 남기고, 성공 0 / 실패 1로 종료한다.
 import AppKit
 import HwpKit
