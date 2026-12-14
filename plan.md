@@ -267,6 +267,7 @@ cd core && cargo build --release && cd ../app && swift test
 ## 13. 한컴 한글 단축키 (2026-12-15)
 
 조사: 한컴 공식 「단축키 일람」(2020·2022·2024) 335개 vs rhwp-studio 0.9.2
+- 전체 비교표(기능별 상태·커맨드 id·출처): [docs/hancom-shortcuts.md](docs/hancom-shortcuts.md)
 - 원래 키 그대로 지원 107 / 다른 키로 옮겨짐 20 / 커맨드는 있으나 키 없음 41 / 기능 자체 없음 163 / 미확인 4
 
 1차 적용 — `web/patches/0001-hancom-desktop-shortcuts.patch` (build.sh가 자동 적용)

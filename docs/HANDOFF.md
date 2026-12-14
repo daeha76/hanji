@@ -1,0 +1,38 @@
+# 새 세션 인계 (2026-12-15)
+
+새 창에서 이 파일과 [plan.md](../plan.md)부터 읽고 이어서 진행한다.
+
+## 프로젝트 한 줄
+OpenHWP — 맥용 HWP/HWPX 편집기. rhwp(MIT) 엔진 + rhwp-studio 에디터 화면을 네이티브 맥 앱(Swift/AppKit, WKWebView)에 넣었다.
+
+## 지켜야 할 것
+- 모든 답변·진행 메모·보고는 **한국어**
+- 로컬 git만. GitHub 원격 생성·push 금지
+- 테스트 샘플은 오픈소스 저장소 것만(개인 파일 금지)
+- 확정 결정(D1 Developer ID 서명, D2 새 문서 HWPX, D3 `.orig` 백업 1회, D7 XcodeGen, D8 이름 OpenHWP)은 다시 묻지 않는다. 질문은 최소화하고 권고안으로 진행
+- 용량 원칙: 쓸 것만 쓴다
+
+## 구조와 명령
+| 위치 | 내용 |
+|---|---|
+| `core/` | Rust 코어(검증 저장, C FFI). `cargo test` |
+| `app/HwpKit/` | Swift 패키지(코어 연결, Quick Look HTML). `cargo build --release`(core) 뒤 `swift test` |
+| `app/` | XcodeGen 프로젝트. `xcodegen && xcodebuild -project OpenHWP.xcodeproj -scheme OpenHWP -configuration Release build` |
+| `web/build.sh` | rhwp-studio 0.9.2 sparse 체크아웃 → `web/patches/*.patch` 적용 → 오프라인 묶음 `web/dist` |
+| `web/patches/0001-…` | 한컴 원래 단축키(데스크톱 앱 전용) |
+| `docs/hancom-shortcuts.md` | 한컴 단축키 335개 vs rhwp-studio 비교표 |
+
+- 자동 점검: `OpenHWP.app/Contents/MacOS/OpenHWP --selftest <입력> <출력>` (에디터 로딩→불러오기→저장 바이트→코어 검증→쓰기)
+- Studio 테스트: `cd web/.vendor/rhwp-0.9.2/rhwp-studio && node --test tests/*.test.ts` — 기존 실패 약 30개는 sparse 체크아웃에 없는 글꼴·샘플 때문. **변경 전후 실패 목록 비교로 판정**
+- 설치본: `~/Applications/OpenHWP.app` (Release 빌드를 ditto로 복사 후 lsregister)
+
+## 다음 작업 후보 (우선순위 순)
+1. 사용자 실기 확인 결과 반영: 한글 입력 상태에서 ⌃N→T 시 'ㅅ'이 본문에 찍히는지
+2. 한컴 기능 구현 — 사용자가 고른 자주 쓰는 기능 10~20개부터, **한 세션에 한 묶음**. 묶음마다 구현 → 패러렐즈 한글과 결과 비교 → 커밋
+3. 개체·표·셀 블록 상태의 한 글자 키(G/U/L/C/P, F5 블록 H/W) 연결
+4. 문서 열기가 느림(작은 문서도 3~4초, 첫 실행 최대 12초) — 원인 조사
+5. S5 PDF 내보내기, S6 한컴 호환성 확인, Developer ID 인증서·공증, 유니버설 빌드
+
+## 주의
+- rhwp는 매우 활발히 바뀐다. 기능을 우리 패치로 많이 쌓으면 버전 올릴 때마다 충돌 → 장기적으로 업스트림 기여 검토(단, push 금지 원칙이라 사용자 결정 필요)
+- rhwp 저장소 자체 규칙(CLAUDE.md/AGENTS.md)은 업스트림 PR 기준이다. 로컬 패치 작업에 그 PR 게이트 전체를 적용할 필요는 없다
