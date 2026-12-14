@@ -215,8 +215,9 @@ cd core && cargo build --release && cd ../app && swift test
 | WASM 엔진 | 직접 빌드(wasm32 + wasm-pack 설치) | **npm `@rhwp/core@0.9.2` 그대로 사용(29MB)** | 에디터가 찾는 `../pkg`가 이 패키지와 같은 파일 구성 |
 | Rust 엔진 | 전체 소스 | crates.io 패키지만(`=0.9.2`) | 문서·샘플·PDF 자료 없이 소스만 받음 |
 | 기능 | 기본 기능 전부 | `default-features = false` | PDF 가져오기·WASM API 등 제외 |
-| 네이티브 라이브러리 | 디버그 정보 포함 정적 lib 126MB | LTO + strip으로 쓰는 코드만 링크 | 측정 결과 아래 |
+| 네이티브 엔진 | 디버그 정보 포함 정적 lib 126MB | **실제 링크 결과 9.7MB** (LTO + strip + 크기 최적화 `opt-level="z"` 시험 빌드) | 쓰는 코드만 링크 |
 | 에디터 번들 | — | `e2e/`, `tests/`, `hwpctl-test.html` 제외 | 빌드 산출물(`dist/`)만 앱에 복사 |
 | 비교용 후보 | hwp-rs, 3GB 넘는 rhwp 사본 | 삭제 | 비교가 끝나서 필요 없음 |
 
-**앱에 들어가는 것(예상):** 에디터 화면(빌드 결과) + WASM 29MB + 네이티브 엔진(측정 중) + Swift 앱.
+**앱에 들어가는 것(예상): 약 45MB 안팎** = WASM 29MB(+JS 0.6MB) + 네이티브 엔진 약 10MB + 에디터 화면 빌드 결과(미측정, 소스 21MB 중 일부) + Swift 앱(수 MB).
+개발용으로 받는 것: rhwp 크레이트 소스 48MB + rhwp-studio 21MB + `node_modules`(빌드 때만).
