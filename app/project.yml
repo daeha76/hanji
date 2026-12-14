@@ -1,0 +1,72 @@
+# XcodeGen 설정 — `cd app && xcodegen` 으로 HwpEditor.xcodeproj 생성 (생성물은 git 제외)
+name: HwpEditor
+options:
+  bundleIdPrefix: dev.hwpeditor
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    DEVELOPMENT_TEAM: 2C743C9Y8K
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.0"
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    ARCHS: arm64            # 코어 정적 라이브러리가 arm64 단일. 유니버설은 배포 단계에서
+    ENABLE_HARDENED_RUNTIME: YES
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+packages:
+  HwpKit:
+    path: HwpKit
+
+aggregateTargets:
+  CoreLib:
+    buildScripts:
+      - name: Rust 코어 빌드 + 에디터 묶음 확인
+        script: '"$SRCROOT/scripts/build-core.sh"'
+        basedOnDependencyAnalysis: false
+    settings:
+      ENABLE_USER_SCRIPT_SANDBOXING: NO
+
+targets:
+  HwpEditor:
+    type: application
+    platform: macOS
+    sources:
+      - HwpEditor
+      - path: ../web/dist/studio
+        type: folder
+        buildPhase: resources
+      - path: ../web/dist/LICENSE
+        buildPhase: resources
+      - path: ../web/dist/THIRD_PARTY_LICENSES.md
+        buildPhase: resources
+    dependencies:
+      - target: CoreLib
+      - target: HwpQuickLook
+      - package: HwpKit
+    settings:
+      base:
+        PRODUCT_NAME: HwpEditor
+        PRODUCT_BUNDLE_IDENTIFIER: dev.hwpeditor.HwpEditor
+        INFOPLIST_FILE: HwpEditor/Info.plist
+        CODE_SIGN_ENTITLEMENTS: HwpEditor/HwpEditor.entitlements
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        GENERATE_INFOPLIST_FILE: NO
+
+  HwpQuickLook:
+    type: app-extension
+    platform: macOS
+    sources:
+      - QuickLook
+    dependencies:
+      - target: CoreLib
+      - package: HwpKit
+      - sdk: Quartz.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.hwpeditor.HwpEditor.QuickLook
+        INFOPLIST_FILE: QuickLook/Info.plist
+        CODE_SIGN_ENTITLEMENTS: QuickLook/QuickLook.entitlements
+        GENERATE_INFOPLIST_FILE: NO

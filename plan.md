@@ -142,7 +142,7 @@ hwp-editor-mac/
 | **S0** | 엔진 비교 + 왕복 스파이크 | ✅ 완료 (§1) |
 | **S1** | `core/` hwpcore C ABI 뼈대 + 왕복 테스트 | 🟡 착수 (§7) |
 | S2 | rhwp-studio 로컬 빌드 → `web/` (외부 CDN 끔) | ✅ 완료: `web/build.sh` → `web/dist` 69MB. 로컬 서버로 열어 콘솔 오류 0, 외부 요청 0, 한글 입력 확인 |
-| S3 | Swift 앱: NSDocument + WKWebView, 열기/저장(⌘S) + 검증 저장 | 샘플 6종 편집→저장→재열기 통과 |
+| S3 | Swift 앱: NSDocument + WKWebView, 열기/저장(⌘S) + 검증 저장 | 🟡 뼈대 완료: 빌드 성공, Quick Look 확장 등록 확인, 자동 점검(`--selftest`) 샘플 4종 PASS. 남은 것 §11 |
 | S4 | Quick Look 확장 (스페이스바) + 썸네일 | Finder에서 hwp/hwpx 미리보기 |
 | S5 | PDF 내보내기 (⌘E) | 샘플 6종 PDF 쪽수 일치 |
 | S6 | 한컴 호환성 확인 (패러렐즈에서 저장본 열기) | 손상 경고 0건 |
@@ -233,3 +233,18 @@ cd core && cargo build --release && cd ../app && swift test
 - S3 구현: WKWebView에 문서 시작 시점 사용자 스크립트로 `rhwpDesktopHost` 설치 → `WKScriptMessageHandler`로 중계.
   저장 바이트는 `hwpcore.verify`(§2) 통과 후 원자적으로 쓰고, 첫 저장이면 `.orig` 백업(D3).
 - 새 문서: 에디터 기본 빈 문서는 `새 문서.hwp`라서, D2(HWPX)에 맞추려면 앱이 빈 HWPX 템플릿을 `load`로 넣거나 첫 저장 형식을 `hwpx`로 지정해야 해요.
+
+## 11. S3 진행 상황
+
+완료
+- `app/project.yml`(XcodeGen): 앱 + Quick Look 확장 + 코어 빌드 단계(CoreLib). 팀 서명 자동, 강화 런타임
+- 앱: 사용자 정의 스킴으로 에디터 묶음 제공, 외부 네트워크 차단 규칙, 데스크톱 연동 브리지, NSDocument 저장(코어 검증 → `.orig` 백업 → 원자적 쓰기 → 에디터에 saved 통보), 새 문서 기본 HWPX
+- Quick Look: 앞 5쪽 SVG를 `<img>`로 감싼 HTML(스크립트 실행 차단). `pluginkit`에 등록 확인
+- 자동 점검: `HwpEditor --selftest <입력> <출력>` — 실제 앱 경로로 에디터 로딩·불러오기·저장 바이트·검증·쓰기. sample1.hwpx, merging-cell.hwp, Table.hwpx, blank.hwp 모두 PASS
+
+남은 것
+1. **불러오기가 느림:** 10~20KB 문서도 3~4초, 첫 실행은 12초. 원인 조사 필요(글꼴 로딩 대기 추정)
+2. 화면 조작 확인이 아직 안 됨: ⌘S 저장 대화상자, `.orig` 백업, 버전 기록, Quick Look 실제 표시. 자동 점검은 NSDocument를 거치지 않음
+3. 저장본이 원본과 같은 내용인지(텍스트) 비교를 자동 점검에 추가
+4. Release 빌드 크기 측정(Debug 167MB), 코어 유니버설(x86_64) 빌드는 배포 단계에서
+5. 한컴 호환성(D5): 저장본을 패러렐즈 한글에서 열어 보기

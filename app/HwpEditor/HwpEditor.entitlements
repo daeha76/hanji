@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- 앱은 샌드박스 없이 Developer ID + 강화 런타임으로 배포한다.
+     원본 옆에 .orig 백업을 만들려면(plan D3) 선택한 파일 밖의 같은 폴더에 써야 해서
+     샌드박스를 쓰지 않는다. Quick Look 확장은 샌드박스 필수라 별도로 켠다. -->
+<dict/>
+</plist>

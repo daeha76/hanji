@@ -3,7 +3,7 @@
 // 앱(Xcode 프로젝트)과 Quick Look 확장이 이 패키지를 공유한다.
 import PackageDescription
 
-let coreLibDir = Context.packageDirectory + "/../core/target/release"
+let coreLibDir = Context.packageDirectory + "/../../core/target/release"
 
 let package = Package(
     name: "HwpKit",

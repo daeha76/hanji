@@ -5,7 +5,7 @@ import Testing
 private func fixture(_ name: String) throws -> Data {
     let url = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        .appendingPathComponent("../core/tests/fixtures/\(name)").standardizedFileURL
+        .appendingPathComponent("../../core/tests/fixtures/\(name)").standardizedFileURL
     return try Data(contentsOf: url)
 }
 
@@ -27,4 +27,13 @@ func 열기_렌더_검증저장(name: String) throws {
     try HwpCheck.verify(fixture("sample1.hwpx"), as: .hwpx)
     #expect(throws: HwpError.saveFailed(.reopen)) { try HwpCheck.verify(fixture("blank.hwp"), as: .hwpx) }
     #expect(throws: HwpError.saveFailed(.argument)) { try HwpCheck.verify(Data(), as: .hwp) }
+}
+
+@Test func 미리보기_HTML() throws {
+    let html = try PreviewHTML.make(from: fixture("sample1.hwpx"), maxPages: 3)
+    #expect(html.hasPrefix("<!doctype html>"))
+    #expect(html.contains("data:image/svg+xml;base64,"))
+    // 문서 SVG를 HTML에 직접 넣지 않는다 (스크립트 실행 차단)
+    #expect(!html.contains("<svg"))
+    #expect(throws: HwpError.openFailed) { try PreviewHTML.make(from: Data("x".utf8)) }
 }

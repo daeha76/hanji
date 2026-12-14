@@ -11,3 +11,6 @@ local-samples/
 # 에디터 빌드용 소스·결과 (web/build.sh 로 재생성)
 web/.vendor/
 web/dist/
+
+# XcodeGen 생성물 (app/project.yml 로 재생성)
+app/HwpEditor.xcodeproj/
