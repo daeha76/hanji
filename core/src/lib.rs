@@ -99,7 +99,8 @@ impl HwpDoc {
     }
 
     /// 다른 경로(예: 웹 에디터)에서 만든 저장 바이트가 이 문서와 일치하는지 검증한다.
-    /// 쪽수와 전체 텍스트가 같아야 통과한다.
+    /// 쪽수와 문서 모델 지문(구역·문단 텍스트, 컨트롤·글자모양 개수)이 같아야 통과한다.
+    /// 쪽마다 조판해 텍스트를 뽑는 방식은 수만 쪽 문서에서 수 분이 걸려 쓰지 않는다.
     pub fn verify_bytes(&self, bytes: &[u8], format: Format) -> Result<(), SaveError> {
         if Format::detect(bytes) != Some(format) {
             return Err(SaveError::Reopen(format!("{format:?} 형식 서명이 아니에요")));
@@ -112,8 +113,8 @@ impl HwpDoc {
                 reopened.page_count()
             )));
         }
-        if full_text_of(&reopened) != self.full_text() {
-            return Err(SaveError::Mismatch("본문 텍스트가 달라요".into()));
+        if let Some((s, p)) = first_diff(&fingerprint(&self.core), &fingerprint(&reopened)) {
+            return Err(SaveError::Mismatch(format!("구역 {s} 문단 {p}부터 내용이 달라요")));
         }
         Ok(())
     }
@@ -125,6 +126,33 @@ impl HwpDoc {
         self.verify_bytes(&bytes, format)?;
         Ok(bytes)
     }
+}
+
+/// 문단 단위 지문: (텍스트, 컨트롤 수, 글자모양 구간 수)
+type ParaPrint = (String, usize, usize);
+
+fn fingerprint(core: &DocumentCore) -> Vec<Vec<ParaPrint>> {
+    core.document()
+        .sections
+        .iter()
+        .map(|sec| {
+            sec.paragraphs
+                .iter()
+                .map(|p| (p.text.clone(), p.controls.len(), p.char_shapes.len()))
+                .collect()
+        })
+        .collect()
+}
+
+/// 처음 달라지는 (구역, 문단) 위치. 같으면 None.
+fn first_diff(a: &[Vec<ParaPrint>], b: &[Vec<ParaPrint>]) -> Option<(usize, usize)> {
+    for s in 0..a.len().max(b.len()) {
+        let (pa, pb) = (a.get(s).map_or(&[][..], Vec::as_slice), b.get(s).map_or(&[][..], Vec::as_slice));
+        if let Some(p) = (0..pa.len().max(pb.len())).find(|&i| pa.get(i) != pb.get(i)) {
+            return Some((s, p));
+        }
+    }
+    None
 }
 
 fn full_text_of(core: &DocumentCore) -> String {

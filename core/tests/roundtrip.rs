@@ -66,3 +66,18 @@ fn 깨진_입력은_에러로_반환() {
     assert!(HwpDoc::open(b"").is_err());
     assert!(HwpDoc::open(b"PK\x03\x04garbage").is_err());
 }
+
+/// 큰 문서 저장 성능 (오픈소스 hwplib의 big_file.hwp, 10MB·16,384쪽).
+/// 저장소에 넣지 않으므로 경로를 환경변수로 받는다:
+/// HWPCORE_BIG_FILE=/path/big_file.hwp cargo test --release -- --ignored
+#[test]
+#[ignore]
+fn 큰_문서_검증저장은_10초_안에() {
+    let path = std::env::var("HWPCORE_BIG_FILE").expect("HWPCORE_BIG_FILE 필요");
+    let doc = HwpDoc::open(&std::fs::read(path).unwrap()).unwrap();
+    let t = std::time::Instant::now();
+    doc.save_verified(doc.source_format()).unwrap();
+    let elapsed = t.elapsed();
+    println!("검증 저장 {elapsed:?}");
+    assert!(elapsed.as_secs() < 10, "{elapsed:?}");
+}
