@@ -1,0 +1,118 @@
+//! Swift에서 부를 C ABI.
+//!
+//! 규칙: 모든 함수는 panic을 경계 밖으로 내보내지 않는다(catch_unwind).
+//! 문자열·바이트는 Rust가 할당하고, 반드시 대응하는 *_free로 돌려준다.
+
+use crate::{Format, HwpDoc};
+use std::ffi::{c_char, CString};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::ptr;
+
+/// 열었을 때의 형식 그대로 저장
+pub const HWP_FORMAT_SOURCE: i32 = 0;
+pub const HWP_FORMAT_HWP: i32 = 1;
+pub const HWP_FORMAT_HWPX: i32 = 2;
+
+fn guard<T>(fallback: T, f: impl FnOnce() -> T) -> T {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or(fallback)
+}
+
+fn pick_format(doc: &HwpDoc, code: i32) -> Option<Format> {
+    match code {
+        HWP_FORMAT_SOURCE => Some(doc.source_format()),
+        HWP_FORMAT_HWP => Some(Format::Hwp),
+        HWP_FORMAT_HWPX => Some(Format::Hwpx),
+        _ => None,
+    }
+}
+
+/// 문서를 연다. 실패하면 NULL.
+///
+/// # Safety
+/// `data`는 `len` 바이트 이상 읽을 수 있는 포인터여야 한다.
+#[no_mangle]
+pub unsafe extern "C" fn hwp_open(data: *const u8, len: usize) -> *mut HwpDoc {
+    if data.is_null() || len == 0 {
+        return ptr::null_mut();
+    }
+    let bytes = std::slice::from_raw_parts(data, len);
+    guard(ptr::null_mut(), || match HwpDoc::open(bytes) {
+        Ok(doc) => Box::into_raw(Box::new(doc)),
+        Err(_) => ptr::null_mut(),
+    })
+}
+
+/// # Safety
+/// `doc`은 hwp_open이 돌려준 핸들이거나 NULL이어야 한다. 두 번 닫으면 안 된다.
+#[no_mangle]
+pub unsafe extern "C" fn hwp_close(doc: *mut HwpDoc) {
+    if !doc.is_null() {
+        drop(Box::from_raw(doc));
+    }
+}
+
+/// 쪽수. 핸들이 NULL이면 -1.
+///
+/// # Safety
+/// `doc`은 유효한 핸들이거나 NULL.
+#[no_mangle]
+pub unsafe extern "C" fn hwp_page_count(doc: *const HwpDoc) -> i64 {
+    match doc.as_ref() {
+        Some(d) => guard(-1, || d.page_count() as i64),
+        None => -1,
+    }
+}
+
+/// 한 쪽을 SVG(UTF-8, NUL 종료)로. 실패하면 NULL. hwp_string_free로 해제.
+///
+/// # Safety
+/// `doc`은 유효한 핸들이거나 NULL.
+#[no_mangle]
+pub unsafe extern "C" fn hwp_render_page_svg(doc: *const HwpDoc, page: u32) -> *mut c_char {
+    let Some(d) = doc.as_ref() else { return ptr::null_mut() };
+    guard(ptr::null_mut(), || {
+        d.render_page_svg(page)
+            .ok()
+            .and_then(|s| CString::new(s).ok())
+            .map_or(ptr::null_mut(), CString::into_raw)
+    })
+}
+
+/// 검증 저장. 성공하면 바이트 포인터와 `out_len`, 실패하면 NULL.
+/// hwp_bytes_free(ptr, len)으로 해제.
+///
+/// # Safety
+/// `doc`은 유효한 핸들, `out_len`은 쓸 수 있는 포인터여야 한다.
+#[no_mangle]
+pub unsafe extern "C" fn hwp_save_verified(doc: *const HwpDoc, format: i32, out_len: *mut usize) -> *mut u8 {
+    let (Some(d), false) = (doc.as_ref(), out_len.is_null()) else { return ptr::null_mut() };
+    guard(ptr::null_mut(), || {
+        let Some(fmt) = pick_format(d, format) else { return ptr::null_mut() };
+        match d.save_verified(fmt) {
+            Ok(bytes) => {
+                let boxed = bytes.into_boxed_slice();
+                *out_len = boxed.len();
+                Box::into_raw(boxed) as *mut u8
+            }
+            Err(_) => ptr::null_mut(),
+        }
+    })
+}
+
+/// # Safety
+/// hwp_render_page_svg가 돌려준 포인터이거나 NULL.
+#[no_mangle]
+pub unsafe extern "C" fn hwp_string_free(s: *mut c_char) {
+    if !s.is_null() {
+        drop(CString::from_raw(s));
+    }
+}
+
+/// # Safety
+/// hwp_save_verified가 돌려준 포인터와 그때의 길이이거나 NULL.
+#[no_mangle]
+pub unsafe extern "C" fn hwp_bytes_free(p: *mut u8, len: usize) {
+    if !p.is_null() {
+        drop(Box::from_raw(ptr::slice_from_raw_parts_mut(p, len)));
+    }
+}

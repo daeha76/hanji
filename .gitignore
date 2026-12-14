@@ -1,0 +1,9 @@
+# 빌드 산출물
+core/target/
+app/.build/
+app/.swiftpm/
+*.xcodeproj/xcuserdata/
+DerivedData/
+# 로컬 개인 테스트 파일은 커밋 금지 (결정 D9)
+local-samples/
+.DS_Store
