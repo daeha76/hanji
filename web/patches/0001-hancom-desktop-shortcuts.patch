@@ -1,6 +1,6 @@
 diff --git a/rhwp-studio/src/command/desktop-shortcuts.ts b/rhwp-studio/src/command/desktop-shortcuts.ts
 new file mode 100644
-index 00000000..9cc78d68
+index 000000000..9cc78d68e
 --- /dev/null
 +++ b/rhwp-studio/src/command/desktop-shortcuts.ts
 @@ -0,0 +1,150 @@
@@ -155,7 +155,7 @@ index 00000000..9cc78d68
 +  return [...desktopExtraShortcuts, ...kept];
 +}
 diff --git a/rhwp-studio/src/command/shortcut-map.ts b/rhwp-studio/src/command/shortcut-map.ts
-index 9b336e8c..9306a040 100644
+index 9b336e8c3..9306a0402 100644
 --- a/rhwp-studio/src/command/shortcut-map.ts
 +++ b/rhwp-studio/src/command/shortcut-map.ts
 @@ -156,6 +156,11 @@ export function matchShortcut(
@@ -171,20 +171,30 @@ index 9b336e8c..9306a040 100644
    return null;
  }
 diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
-index 75c9a550..15dbbb66 100755
+index 75c9a5500..032280ce0 100755
 --- a/rhwp-studio/src/engine/input-handler-keyboard.ts
 +++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
-@@ -3,7 +3,18 @@ import { isBodyControl } from './picture-hit-policy';
+@@ -3,7 +3,28 @@ import { isBodyControl } from './picture-hit-policy';
  /* eslint-disable @typescript-eslint/no-explicit-any */
  
  import { InsertTextCommand, InsertLineBreakCommand, InsertTabCommand, SplitParagraphCommand, SplitParagraphInCellCommand, InsertTextInHeaderFooterCommand, SplitParagraphInHeaderFooterCommand, SplitParagraphInFootnoteCommand, DeleteTextInFootnoteCommand, MergeParagraphInFootnoteCommand, cellParaIndexOf } from './command';
 -import { matchShortcut, defaultShortcuts } from '@/command/shortcut-map';
 +import { matchShortcut, defaultShortcuts as baseShortcuts } from '@/command/shortcut-map';
 +import { chordMapN, chordMapQ, isNativeDesktopHost, resolveShortcuts } from '@/command/desktop-shortcuts';
++import { showToast } from '@/ui/toast';
 +
 +/** 실행 환경에 맞춘 단축키 표. 데스크톱 호스트는 모듈 실행 전에 설치되므로 한 번만 정한다. */
 +const defaultShortcuts = resolveShortcuts(baseShortcuts);
 +const nativeDesktop = isNativeDesktopHost();
++
++/** 연속 키 첫 키를 눌렀다는 표시. 첫 키만으로는 화면 변화가 없어 고장으로 오해하기 쉽다. */
++function showChordHint(first: 'N' | 'Q'): void {
++  const mod = detectPlatformKind() === 'mac' ? '⌃' : 'Ctrl+';
++  const message = first === 'N'
++    ? `${mod}N 다음 키 — T 표 · N 각주 · E 미주 · M 수식 · I 그림 · B 글상자 · H 머리말 · C 캡션`
++    : `${mod}Q 다음 키 — F 찾기 · A 찾아 바꾸기`;
++  showToast({ message, durationMs: 2500 });
++}
 +
 +/** 연속 키 두 번째 글자: 한글 입력·맥 Option 문자와 무관하게 물리 키로 판정한다. */
 +function chordLetter(e: KeyboardEvent): string {
@@ -194,7 +204,7 @@ index 75c9a550..15dbbb66 100755
  import {
    resolveCellBlockCtrlShiftS,
    resolveCellBlockLetterShortcut,
-@@ -576,6 +587,8 @@ const chordMapK: Record<string, string> = {
+@@ -576,6 +597,8 @@ const chordMapK: Record<string, string> = {
    ㅠ: 'insert:bookmark', // 한글 IME 상태
    n: 'format:para-num-shape',
    ㅜ: 'format:para-num-shape', // 한글 IME 상태
@@ -203,7 +213,7 @@ index 75c9a550..15dbbb66 100755
  };
  
  /** 코드 단축키 → 커맨드 ID 매핑 (Ctrl+M,? 형태)
-@@ -594,6 +607,10 @@ const chordMapM: Record<string, string> = {
+@@ -594,6 +617,10 @@ const chordMapM: Record<string, string> = {
    ㄴ: 'page:hide', // 한글 IME
    m: 'insert:equation',
    ㅡ: 'insert:equation', // 한글 IME
@@ -214,7 +224,7 @@ index 75c9a550..15dbbb66 100755
  };
  
  /** 코드 단축키 → 커맨드 ID 매핑 (Alt+V,? 형태 — 보기 메뉴) */
-@@ -783,6 +800,18 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+@@ -783,6 +810,18 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
    this._cellBlockLetterImeGuard?.reset();
  
    // ─── 1. 코드 단축키 2번째 키 처리 (Ctrl+K → ? / Ctrl+M → ?) ───
@@ -233,7 +243,7 @@ index 75c9a550..15dbbb66 100755
    if (this._pendingChordK) {
      this._pendingChordK = false;
      const key = e.key.toLowerCase();
-@@ -896,6 +925,12 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+@@ -896,6 +935,13 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
        this._pendingChordM = true;
        return;
      }
@@ -241,12 +251,13 @@ index 75c9a550..15dbbb66 100755
 +      && (e.code === 'KeyN' || e.code === 'KeyQ')) {
 +      e.preventDefault();
 +      if (e.code === 'KeyN') this._pendingChordN = true; else this._pendingChordQ = true;
++      showChordHint(e.code === 'KeyN' ? 'N' : 'Q');
 +      return;
 +    }
      // chord 2번째 키 — _pendingChordM 활성화 시 e.code 영역 영역 chordMapM lookup
      if (this._pendingChordM) {
        this._pendingChordM = false;
-@@ -1454,9 +1489,11 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+@@ -1454,9 +1500,11 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
    );
    if (e.altKey && !isAltWordKey && this.dispatcher) {
      // Alt+V → Chord 대기 (보기 메뉴 단축키, 한컴 Alt+V,T 계승)
@@ -260,7 +271,7 @@ index 75c9a550..15dbbb66 100755
        return;
      }
      const cmdId = matchShortcut(e, defaultShortcuts);
-@@ -1725,6 +1762,22 @@ export function handleCtrlKey(this: any, e: KeyboardEvent): void {
+@@ -1725,6 +1773,23 @@ export function handleCtrlKey(this: any, e: KeyboardEvent): void {
      this._pendingChordG = true;
      return;
    }
@@ -269,6 +280,7 @@ index 75c9a550..15dbbb66 100755
 +    if (e.code === 'KeyN' || e.code === 'KeyQ') {
 +      e.preventDefault();
 +      if (e.code === 'KeyN') this._pendingChordN = true; else this._pendingChordQ = true;
++      showChordHint(e.code === 'KeyN' ? 'N' : 'Q');
 +      return;
 +    }
 +    // 한컴 Ctrl+1~9,0 = 스타일 1~10 적용
@@ -284,7 +296,7 @@ index 75c9a550..15dbbb66 100755
    // 커맨드 시스템에 없는 직접 처리 (Ctrl/Cmd+Backspace, Ctrl+Home/End, Ctrl/Cmd+Arrow 등)
    switch (e.key.toLowerCase()) {
 diff --git a/rhwp-studio/src/ui/menu-shortcut-labels.ts b/rhwp-studio/src/ui/menu-shortcut-labels.ts
-index fdf85a9d..0eda2569 100644
+index fdf85a9d5..0eda25698 100644
 --- a/rhwp-studio/src/ui/menu-shortcut-labels.ts
 +++ b/rhwp-studio/src/ui/menu-shortcut-labels.ts
 @@ -1,5 +1,15 @@
@@ -314,7 +326,7 @@ index fdf85a9d..0eda2569 100644
  }
 diff --git a/rhwp-studio/tests/desktop-shortcuts.test.ts b/rhwp-studio/tests/desktop-shortcuts.test.ts
 new file mode 100644
-index 00000000..4a479d3e
+index 000000000..4a479d3ef
 --- /dev/null
 +++ b/rhwp-studio/tests/desktop-shortcuts.test.ts
 @@ -0,0 +1,83 @@

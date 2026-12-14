@@ -44,8 +44,13 @@ final class EditorWindowController: NSWindowController, WKNavigationDelegate, WK
     required init?(coder: NSCoder) { fatalError("코드로만 생성") }
 
     private func loadStudio() async {
-        if let rules = try? await NetworkBlock.ruleList() {
-            webView.configuration.userContentController.add(rules)
+        do {
+            if let rules = try await NetworkBlock.ruleList() {
+                webView.configuration.userContentController.add(rules)
+                NetworkBlock.markActive()
+            }
+        } catch {
+            NSLog("OpenHWP: 네트워크 차단 규칙 적용 실패: %@", String(describing: error))
         }
         webView.load(URLRequest(url: StudioSchemeHandler.entryURL))
     }

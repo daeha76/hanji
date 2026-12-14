@@ -56,10 +56,20 @@ final class StudioSchemeHandler: NSObject, WKURLSchemeHandler {
 
 /// 외부 네트워크 접속을 전부 막는 콘텐츠 규칙 (문서는 앱 밖으로 나가지 않는다)
 enum NetworkBlock {
-    private static let rules = #"[{"trigger":{"url-filter":"^(https?|wss?|ftp)://"},"action":{"type":"block"}}]"#
+    // WebKit 콘텐츠 규칙의 url-filter는 `|`(선택)를 지원하지 않으므로 스킴마다 규칙을 나눈다.
+    private static let rules = #"""
+    [{"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}},
+     {"trigger":{"url-filter":"^wss?://"},"action":{"type":"block"}},
+     {"trigger":{"url-filter":"^ftp://"},"action":{"type":"block"}}]
+    """#
+
+    /// 규칙이 실제로 적용됐는지(자동 점검에서 확인)
+    @MainActor private(set) static var isActive = false
 
     static func ruleList() async throws -> WKContentRuleList? {
         try await WKContentRuleListStore.default()
-            .compileContentRuleList(forIdentifier: "openhwp-block-network", encodedContentRuleList: rules)
+            .compileContentRuleList(forIdentifier: "openhwp-block-network-v2", encodedContentRuleList: rules)
     }
+
+    @MainActor static func markActive() { isActive = true }
 }
