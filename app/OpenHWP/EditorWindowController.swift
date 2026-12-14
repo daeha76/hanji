@@ -4,13 +4,19 @@ import WebKit
 
 @MainActor
 final class EditorWindowController: NSWindowController, WKNavigationDelegate, WKUIDelegate {
+    /// 고정 식별자의 영속 저장소. 모든 창이 같은 저장소를 공유한다.
+    private static let editorDataStore = WKWebsiteDataStore(
+        forIdentifier: UUID(uuidString: "5E1F0A2B-7C3D-4E8F-9A6B-0D1C2E3F4A5B")!)
+
     let bridge = StudioBridge()
     private let webView: WKWebView
 
     init() {
         let config = WKWebViewConfiguration()
-        // 복구본(IndexedDB)은 문서마다 섞이지 않게 비영속 저장소를 쓴다. 복구는 NSDocument 자동저장이 담당.
-        config.websiteDataStore = .nonPersistent()
+        // DESKTOP_HOST.md: 복구본(IndexedDB)은 Studio가 관리하므로 영속 저장소가 전제다.
+        // 에디터 전용 저장소(앱 전용, 다른 웹 데이터와 분리). 비영속으로 두면 글꼴 확인 결과 같은
+        // 에디터 설정을 매번 잊어서 "rhwp 기본 지원 글꼴이 아닌 글꼴" 안내가 문서를 열 때마다 뜬다.
+        config.websiteDataStore = Self.editorDataStore
         config.setURLSchemeHandler(StudioSchemeHandler(), forURLScheme: StudioSchemeHandler.scheme)
         let content = config.userContentController
         content.addUserScript(WKUserScript(source: StudioBridge.userScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
