@@ -7,10 +7,19 @@ public enum HwpFormat: Int32, Sendable {
     case source = 0, hwp = 1, hwpx = 2
 }
 
+/// 저장 실패 사유 — 어떤 경우든 원본 파일은 건드리지 않은 상태다.
+public enum SaveFailure: Int32, Sendable {
+    case argument = 1      // 잘못된 호출
+    case serialize = 2     // 엔진이 파일을 만들지 못함
+    case reopen = 3        // 만든 파일을 다시 열 수 없음(손상 의심)
+    case mismatch = 4      // 다시 연 내용이 편집 중 문서와 다름
+    case internalError = 5 // 엔진 내부 오류(panic)
+}
+
 public enum HwpError: Error, Equatable {
     case openFailed
     case renderFailed(page: UInt32)
-    case saveVerificationFailed
+    case saveFailed(SaveFailure)
 }
 
 public final class HwpDocument {
@@ -39,8 +48,9 @@ public final class HwpDocument {
     /// 호출 측(NSDocument)은 임시 파일에 쓰고 원자적으로 교체해야 한다.
     public func saveVerified(as format: HwpFormat = .source) throws -> Data {
         var len = 0
-        guard let p = hwp_save_verified(handle, format.rawValue, &len) else {
-            throw HwpError.saveVerificationFailed
+        var err: Int32 = 0
+        guard let p = hwp_save_verified(handle, format.rawValue, &len, &err) else {
+            throw HwpError.saveFailed(SaveFailure(rawValue: err) ?? .internalError)
         }
         defer { hwp_bytes_free(p, len) }
         return Data(bytes: p, count: len)

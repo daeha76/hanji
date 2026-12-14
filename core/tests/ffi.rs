@@ -7,6 +7,9 @@ fn 널_입력은_널_핸들() {
     unsafe {
         assert!(hwp_open(ptr::null(), 0).is_null());
         assert_eq!(hwp_page_count(ptr::null()), -1);
+        let (mut len, mut err) = (0usize, -1i32);
+        assert!(hwp_save_verified(ptr::null(), HWP_FORMAT_SOURCE, &mut len, &mut err).is_null());
+        assert_eq!(err, HWP_ERR_ARGUMENT);
         hwp_close(ptr::null_mut()); // 크래시 없어야 함
         hwp_string_free(ptr::null_mut());
         hwp_bytes_free(ptr::null_mut(), 0);
@@ -23,9 +26,13 @@ fn 열기_렌더_저장_왕복() {
         let svg = hwp_render_page_svg(h, 0);
         assert!(!svg.is_null());
         hwp_string_free(svg);
-        let mut len = 0usize;
-        let out = hwp_save_verified(h, HWP_FORMAT_SOURCE, &mut len);
+        let (mut len, mut err) = (0usize, -1i32);
+        let out = hwp_save_verified(h, HWP_FORMAT_SOURCE, &mut len, &mut err);
         assert!(!out.is_null() && len > 0);
+        assert_eq!(err, HWP_OK);
+        // 잘못된 형식 코드는 인자 오류
+        assert!(hwp_save_verified(h, 99, &mut len, &mut err).is_null());
+        assert_eq!(err, HWP_ERR_ARGUMENT);
         hwp_bytes_free(out, len);
         hwp_close(h);
     }

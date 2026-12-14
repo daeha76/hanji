@@ -3,7 +3,7 @@
 //! 규칙: 모든 함수는 panic을 경계 밖으로 내보내지 않는다(catch_unwind).
 //! 문자열·바이트는 Rust가 할당하고, 반드시 대응하는 *_free로 돌려준다.
 
-use crate::{Format, HwpDoc};
+use crate::{Format, HwpDoc, SaveError};
 use std::ffi::{c_char, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
@@ -12,6 +12,14 @@ use std::ptr;
 pub const HWP_FORMAT_SOURCE: i32 = 0;
 pub const HWP_FORMAT_HWP: i32 = 1;
 pub const HWP_FORMAT_HWPX: i32 = 2;
+
+/// 저장 실패 사유 코드 (out_err)
+pub const HWP_OK: i32 = 0;
+pub const HWP_ERR_ARGUMENT: i32 = 1;
+pub const HWP_ERR_SERIALIZE: i32 = 2;
+pub const HWP_ERR_REOPEN: i32 = 3;
+pub const HWP_ERR_MISMATCH: i32 = 4;
+pub const HWP_ERR_PANIC: i32 = 5;
 
 fn guard<T>(fallback: T, f: impl FnOnce() -> T) -> T {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or(fallback)
@@ -79,24 +87,51 @@ pub unsafe extern "C" fn hwp_render_page_svg(doc: *const HwpDoc, page: u32) -> *
 }
 
 /// 검증 저장. 성공하면 바이트 포인터와 `out_len`, 실패하면 NULL.
+/// `out_err`(NULL 허용)에 HWP_OK 또는 HWP_ERR_* 사유 코드를 쓴다.
 /// hwp_bytes_free(ptr, len)으로 해제.
 ///
 /// # Safety
-/// `doc`은 유효한 핸들, `out_len`은 쓸 수 있는 포인터여야 한다.
+/// `doc`은 유효한 핸들, `out_len`은 쓸 수 있는 포인터, `out_err`는 쓸 수 있는 포인터이거나 NULL.
 #[no_mangle]
-pub unsafe extern "C" fn hwp_save_verified(doc: *const HwpDoc, format: i32, out_len: *mut usize) -> *mut u8 {
-    let (Some(d), false) = (doc.as_ref(), out_len.is_null()) else { return ptr::null_mut() };
-    guard(ptr::null_mut(), || {
-        let Some(fmt) = pick_format(d, format) else { return ptr::null_mut() };
-        match d.save_verified(fmt) {
-            Ok(bytes) => {
-                let boxed = bytes.into_boxed_slice();
-                *out_len = boxed.len();
-                Box::into_raw(boxed) as *mut u8
-            }
-            Err(_) => ptr::null_mut(),
+pub unsafe extern "C" fn hwp_save_verified(
+    doc: *const HwpDoc,
+    format: i32,
+    out_len: *mut usize,
+    out_err: *mut i32,
+) -> *mut u8 {
+    let set_err = |code: i32| {
+        if !out_err.is_null() {
+            *out_err = code;
         }
-    })
+    };
+    let (Some(d), false) = (doc.as_ref(), out_len.is_null()) else {
+        set_err(HWP_ERR_ARGUMENT);
+        return ptr::null_mut();
+    };
+    let Some(fmt) = pick_format(d, format) else {
+        set_err(HWP_ERR_ARGUMENT);
+        return ptr::null_mut();
+    };
+    match catch_unwind(AssertUnwindSafe(|| d.save_verified(fmt))) {
+        Ok(Ok(bytes)) => {
+            let boxed = bytes.into_boxed_slice();
+            *out_len = boxed.len();
+            set_err(HWP_OK);
+            Box::into_raw(boxed) as *mut u8
+        }
+        Ok(Err(e)) => {
+            set_err(match e {
+                SaveError::Serialize(_) => HWP_ERR_SERIALIZE,
+                SaveError::Reopen(_) => HWP_ERR_REOPEN,
+                SaveError::Mismatch(_) => HWP_ERR_MISMATCH,
+            });
+            ptr::null_mut()
+        }
+        Err(_) => {
+            set_err(HWP_ERR_PANIC);
+            ptr::null_mut()
+        }
+    }
 }
 
 /// # Safety

@@ -199,7 +199,7 @@ brew install xcodegen
 
 1. ~~`save_verified` 검증을 IR 비교로 교체~~ ✅ 완료: 16,384쪽 문서 검증 저장 **300초+ → 3.6초**.
    한계: 지금은 본문 문단(텍스트·컨트롤 수·글자모양 구간 수)까지만 비교해요. **표 셀 안쪽 문단은 아직 비교하지 않아요** → 다음에 재귀 비교 추가
-2. 실패 사유 코드를 FFI로 전달(현재는 NULL만 돌려줌) → 앱에서 "왜 저장이 막혔는지" 안내
+2. ~~실패 사유 코드를 FFI로 전달~~ ✅ 완료: `HWP_ERR_*` 5종 → Swift `HwpError.saveFailed(SaveFailure)`
 3. S2: rhwp-studio 로컬 빌드 (§6 설치 후)
 4. S3: XcodeGen으로 앱 + Quick Look 확장 프로젝트 생성, `HwpKit` 연결
 
