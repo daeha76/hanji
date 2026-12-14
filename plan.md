@@ -141,7 +141,7 @@ hwp-editor-mac/
 |---|---|---|
 | **S0** | 엔진 비교 + 왕복 스파이크 | ✅ 완료 (§1) |
 | **S1** | `core/` hwpcore C ABI 뼈대 + 왕복 테스트 | 🟡 착수 (§7) |
-| S2 | rhwp-studio 로컬 빌드 → `web/` (외부 CDN 끔) | 브라우저 오프라인 모드에서 열기·편집 동작 |
+| S2 | rhwp-studio 로컬 빌드 → `web/` (외부 CDN 끔) | ✅ 완료: `web/build.sh` → `web/dist` 69MB. 로컬 서버로 열어 콘솔 오류 0, 외부 요청 0, 한글 입력 확인 |
 | S3 | Swift 앱: NSDocument + WKWebView, 열기/저장(⌘S) + 검증 저장 | 샘플 6종 편집→저장→재열기 통과 |
 | S4 | Quick Look 확장 (스페이스바) + 썸네일 | Finder에서 hwp/hwpx 미리보기 |
 | S5 | PDF 내보내기 (⌘E) | 샘플 6종 PDF 쪽수 일치 |
@@ -219,5 +219,17 @@ cd core && cargo build --release && cd ../app && swift test
 | 에디터 번들 | — | `e2e/`, `tests/`, `hwpctl-test.html` 제외 | 빌드 산출물(`dist/`)만 앱에 복사 |
 | 비교용 후보 | hwp-rs, 3GB 넘는 rhwp 사본 | 삭제 | 비교가 끝나서 필요 없음 |
 
-**앱에 들어가는 것(예상): 약 45MB 안팎** = WASM 29MB(+JS 0.6MB) + 네이티브 엔진 약 10MB + 에디터 화면 빌드 결과(미측정, 소스 21MB 중 일부) + Swift 앱(수 MB).
+**앱에 들어가는 것(실측 반영): 약 80MB** = 에디터 묶음 69MB(엔진 WASM 28MB, 대체 글꼴 30MB, 보조 렌더러 canvaskit 7MB, JS·이미지) + 네이티브 엔진 약 10MB + Swift 앱.
+데모 샘플 6.7MB는 빌드 후 제거. AI 도우미(외부 API)·hwpctrl 플러그인은 빌드에서 제외.
+더 줄일 후보: 대체 글꼴 30MB(문서에 쓰인 글꼴만 남기면 크게 줄지만 화면 품질과 맞바꿈 — 실제 문서로 확인 후 판단).
 개발용으로 받는 것: rhwp 크레이트 소스 48MB + rhwp-studio 21MB + `node_modules`(빌드 때만).
+
+## 10. S2 결과 — 에디터 화면 연동 방식
+
+- rhwp-studio에 **네이티브 앱용 공식 연동 규약(`window.rhwpDesktopHost`, `DESKTOP_HOST.md`)**이 있어요. 이걸 그대로 써요.
+  - 앱(Swift): 파일 선택·디스크 저장·경로 보관 담당. 에디터에는 파일 이름과 바이트만 보냄
+  - 에디터: 편집·내용 손실 검사·암호 문서·복구(IndexedDB) 담당
+  - 메시지: `load.begin/chunk/commit`(열기, 768KiB Base64 조각), `export`/`export.chunk`(저장), `saved`, `state`
+- S3 구현: WKWebView에 문서 시작 시점 사용자 스크립트로 `rhwpDesktopHost` 설치 → `WKScriptMessageHandler`로 중계.
+  저장 바이트는 `hwpcore.verify`(§2) 통과 후 원자적으로 쓰고, 첫 저장이면 `.orig` 백업(D3).
+- 새 문서: 에디터 기본 빈 문서는 `새 문서.hwp`라서, D2(HWPX)에 맞추려면 앱이 빈 HWPX 템플릿을 `load`로 넣거나 첫 저장 형식을 `hwpx`로 지정해야 해요.

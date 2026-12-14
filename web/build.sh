@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# rhwp-studio(에디터 화면)를 앱 번들용 오프라인 묶음으로 빌드한다.
+#
+# 원칙: 쓸 것만 쓴다 (plan.md §9)
+#  - rhwp 저장소에서 필요한 폴더만 sparse로 받는다 (전체 5GB+ 대신 수십 MB)
+#  - WASM 엔진은 직접 빌드하지 않고 npm @rhwp/core 를 그대로 쓴다
+#  - AI 도우미(외부 API 접속)와 hwpctrl 호환 플러그인은 빼고 빌드한다
+#
+# 결과: web/dist/studio/index.html (+ bundle.json, 라이선스)
+set -euo pipefail
+
+RHWP_VERSION="0.9.2"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+VENDOR="$HERE/.vendor"
+SRC="$VENDOR/rhwp-$RHWP_VERSION"
+OUT="$HERE/dist"
+
+# 1) rhwp 소스 중 필요한 폴더만 (태그 고정)
+if [ ! -d "$SRC/rhwp-studio" ]; then
+  mkdir -p "$VENDOR"
+  git -c advice.detachedHead=false clone --quiet --depth 1 --branch "v$RHWP_VERSION" --filter=blob:none --sparse \
+    https://github.com/edwardkim/rhwp "$SRC"
+fi
+# 빌드에 필요한 경로만 (rhwp-studio 밖 참조는 소스 import를 전수 조사해 정한 목록)
+#  - 루트 파일(LICENSE 등), vendor/npm: 저장소가 고정해 둔 수정판 npm 패키지
+#  - src/renderer/square_gradient.sksl: 에디터가 ?raw 로 읽는 셰이더 1개 (Rust 소스 전체는 안 받음)
+git -C "$SRC" sparse-checkout set --no-cone \
+  '/*' '!/*/' \
+  '/rhwp-studio/' '/rhwp-shared/' '/npm/editor/' '/assets/fonts/' '/vendor/npm/' \
+  '/src/renderer/square_gradient.sksl'
+
+# 2) WASM 엔진: npm 배포본을 ../pkg 자리에 둔다 (설치 스크립트 실행 안 함)
+if [ ! -f "$SRC/pkg/rhwp_bg.wasm" ]; then
+  tmp="$(mktemp -d)"
+  (cd "$tmp" && npm pack --silent --ignore-scripts "@rhwp/core@$RHWP_VERSION" >/dev/null)
+  mkdir -p "$SRC/pkg"
+  tar xzf "$tmp"/rhwp-core-*.tgz -C "$SRC/pkg" --strip-components 1
+  rm -rf "$tmp"
+fi
+
+# 3) 에디터 빌드 의존성 (잠금 파일 그대로, 설치 스크립트 실행 안 함)
+if [ ! -d "$SRC/rhwp-studio/node_modules/vite" ]; then
+  npm ci --prefix "$SRC/rhwp-studio" --ignore-scripts --no-audit --no-fund
+fi
+
+# 4) 데스크톱 오프라인 묶음 빌드 (외부 웹폰트·PWA 꺼짐)
+rm -rf "$OUT"
+RHWP_WITHOUT_AI=1 RHWP_WITHOUT_HWPCTRL=1 \
+  node "$SRC/rhwp-studio/build-desktop.mjs" "$OUT"
+
+# 5) 앱에 필요 없는 데모 샘플 문서 제거 (6.7MB). 글꼴은 화면 품질에 직결되어 유지.
+rm -r -- "$OUT/studio/samples"
+
+du -sh "$OUT"
