@@ -56,7 +56,7 @@ hwp-editor-mac/
 ├─ core/            Rust: rhwp 감싸는 C ABI 정적 라이브러리 (hwpcore)
 │   ├─ src/lib.rs     열기·렌더·편집·검증 저장 (FFI 경계에서 panic 차단)
 │   └─ tests/         오픈소스 샘플 왕복 테스트
-├─ web/             rhwp-studio 빌드 산출물 (앱 번들에 넣을 정적 파일, 외부 CDN 끔)  ← 설치 후
+├─ web/             rhwp-studio v0.9.2 빌드 산출물 + @rhwp/core 0.9.2 WASM (외부 CDN 끔)  ← npm 의존성 설치 후
 ├─ app/             Swift/AppKit
 │   ├─ HwpEditor.app       NSDocument 기반 에디터 (WKWebView + rhwp-studio)
 │   ├─ QuickLook ext       스페이스바 미리보기 (hwpcore로 SVG 렌더)
@@ -168,19 +168,12 @@ hwp-editor-mac/
 
 ## 6. 직접 하셔야 하는 단계 (멈춰 둠)
 
-설치는 하지 않았어요. 필요한 순서대로 적어 둘게요.
+설치는 하지 않았어요. 용량을 줄이는 과정에서 **WASM 빌드 도구(wasm32 대상, wasm-pack)는 필요 없어졌어요**(§9).
 
-```bash
-rustup target add wasm32-unknown-unknown
-```
-```bash
-cargo install wasm-pack
-```
 ```bash
 brew install xcodegen
 ```
-- rhwp 전체 저장소는 문서·이미지 자료 때문에 **3.7GB 이상**이에요. 빌드에 필요한 폴더만 받는 sparse checkout으로 진행할게요(제가 진행, 설치는 아님).
-- rhwp-studio의 `npm install`(프로젝트 의존성 설치)도 설치로 보고 승인 후 진행할게요.
+- rhwp-studio의 `npm install`(프로젝트 의존성 설치, `node_modules`)은 승인 후 진행할게요. 빌드할 때만 쓰고 앱에는 들어가지 않아요.
 - Xcode에서 개인 팀(무료 Apple ID)으로 서명 설정: Xcode → Settings → Accounts에서 로그인해 주세요.
 
 ---
@@ -211,3 +204,19 @@ cd core && cargo test
 ```bash
 cd core && cargo build --release && cd ../app && swift test
 ```
+
+## 9. 용량 다이어트 — 쓸 것만 쓴다
+
+원칙: **개발할 때 받는 것과 앱에 들어가는 것을 나누고, 둘 다 필요한 것만.**
+
+| 항목 | 이전 | 이후 | 방법 |
+|---|---|---|---|
+| rhwp 소스 | 저장소 전체 3.7~5.8GB | **rhwp-studio 폴더만 21MB** | `git sparse-checkout set rhwp-studio` (v0.9.2 태그) |
+| WASM 엔진 | 직접 빌드(wasm32 + wasm-pack 설치) | **npm `@rhwp/core@0.9.2` 그대로 사용(29MB)** | 에디터가 찾는 `../pkg`가 이 패키지와 같은 파일 구성 |
+| Rust 엔진 | 전체 소스 | crates.io 패키지만(`=0.9.2`) | 문서·샘플·PDF 자료 없이 소스만 받음 |
+| 기능 | 기본 기능 전부 | `default-features = false` | PDF 가져오기·WASM API 등 제외 |
+| 네이티브 라이브러리 | 디버그 정보 포함 정적 lib 126MB | LTO + strip으로 쓰는 코드만 링크 | 측정 결과 아래 |
+| 에디터 번들 | — | `e2e/`, `tests/`, `hwpctl-test.html` 제외 | 빌드 산출물(`dist/`)만 앱에 복사 |
+| 비교용 후보 | hwp-rs, 3GB 넘는 rhwp 사본 | 삭제 | 비교가 끝나서 필요 없음 |
+
+**앱에 들어가는 것(예상):** 에디터 화면(빌드 결과) + WASM 29MB + 네이티브 엔진(측정 중) + Swift 앱.

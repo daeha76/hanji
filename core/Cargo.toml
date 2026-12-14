@@ -13,4 +13,9 @@ crate-type = ["staticlib", "rlib"]
 rhwp = { version = "=0.9.2", default-features = false }
 
 [profile.release]
+# FFI 경계에서 catch_unwind로 panic을 잡으므로 unwind 유지
 panic = "unwind"
+# 쓰는 코드만 남기기: 링크 타임 최적화 + 심볼 제거 (용량 다이어트, plan.md §9)
+lto = true
+codegen-units = 1
+strip = true
