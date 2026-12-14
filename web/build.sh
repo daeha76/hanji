@@ -29,6 +29,18 @@ git -C "$SRC" sparse-checkout set --no-cone \
   '/rhwp-studio/' '/rhwp-shared/' '/npm/editor/' '/assets/fonts/' '/vendor/npm/' \
   '/src/renderer/square_gradient.sksl'
 
+# 1-1) OpenHWP 패치 (web/patches/*.patch). 이미 적용된 패치는 건너뛴다.
+#  - 0001: 데스크톱 앱에서 한컴 한글(Windows) 원래 단축키 사용
+for patch in "$HERE"/patches/*.patch; do
+  [ -e "$patch" ] || continue
+  if git -C "$SRC" apply --reverse --check "$patch" 2>/dev/null; then
+    echo "패치 이미 적용됨: $(basename "$patch")"
+  else
+    git -C "$SRC" apply "$patch"
+    echo "패치 적용: $(basename "$patch")"
+  fi
+done
+
 # 2) WASM 엔진: npm 배포본을 ../pkg 자리에 둔다 (설치 스크립트 실행 안 함)
 if [ ! -f "$SRC/pkg/rhwp_bg.wasm" ]; then
   tmp="$(mktemp -d)"
