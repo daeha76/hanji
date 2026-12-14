@@ -4,6 +4,7 @@
 <dict>
 	<key>CFBundleDevelopmentRegion</key><string>ko</string>
 	<key>CFBundleDisplayName</key><string>OpenHWP</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
@@ -19,6 +20,7 @@
 	<array>
 		<dict>
 			<key>CFBundleTypeName</key><string>한글 문서 (HWPX)</string>
+			<key>CFBundleTypeIconFile</key><string>HwpxDoc</string>
 			<key>CFBundleTypeRole</key><string>Editor</string>
 			<key>LSHandlerRank</key><string>Default</string>
 			<key>LSItemContentTypes</key><array><string>com.hancom.hwpx</string></array>
@@ -26,6 +28,7 @@
 		</dict>
 		<dict>
 			<key>CFBundleTypeName</key><string>한글 문서 (HWP)</string>
+			<key>CFBundleTypeIconFile</key><string>HwpDoc</string>
 			<key>CFBundleTypeRole</key><string>Editor</string>
 			<key>LSHandlerRank</key><string>Default</string>
 			<key>LSItemContentTypes</key><array><string>com.hancom.hwp</string></array>

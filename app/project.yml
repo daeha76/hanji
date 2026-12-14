@@ -51,6 +51,12 @@ targets:
         buildPhase: resources
       - path: ../web/dist/THIRD_PARTY_LICENSES.md
         buildPhase: resources
+      - path: Icon/AppIcon.icns
+        buildPhase: resources
+      - path: Icon/HwpDoc.icns
+        buildPhase: resources
+      - path: Icon/HwpxDoc.icns
+        buildPhase: resources
     dependencies:
       - target: CoreLib
       - target: OpenHWPQuickLook
