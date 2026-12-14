@@ -23,6 +23,7 @@ void hwp_close(HwpDoc *doc);
 int64_t hwp_page_count(const HwpDoc *doc);
 char *hwp_render_page_svg(const HwpDoc *doc, uint32_t page);
 uint8_t *hwp_save_verified(const HwpDoc *doc, int32_t format, size_t *out_len, int32_t *out_err);
+int32_t hwp_check_bytes(const uint8_t *data, size_t len, int32_t format);
 void hwp_string_free(char *s);
 void hwp_bytes_free(uint8_t *p, size_t len);
 

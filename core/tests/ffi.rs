@@ -37,3 +37,14 @@ fn 열기_렌더_저장_왕복() {
         hwp_close(h);
     }
 }
+
+#[test]
+fn 바이트_검사_ffi() {
+    let data = std::fs::read(format!("{}/tests/fixtures/blank.hwp", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    unsafe {
+        assert_eq!(hwp_check_bytes(data.as_ptr(), data.len(), HWP_FORMAT_HWP), HWP_OK);
+        assert_eq!(hwp_check_bytes(data.as_ptr(), data.len(), HWP_FORMAT_HWPX), HWP_ERR_REOPEN);
+        assert_eq!(hwp_check_bytes(ptr::null(), 0, HWP_FORMAT_HWP), HWP_ERR_ARGUMENT);
+        assert_eq!(hwp_check_bytes(data.as_ptr(), data.len(), HWP_FORMAT_SOURCE), HWP_ERR_ARGUMENT);
+    }
+}

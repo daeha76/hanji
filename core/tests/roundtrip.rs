@@ -81,3 +81,16 @@ fn 큰_문서_검증저장은_10초_안에() {
     println!("검증 저장 {elapsed:?}");
     assert!(elapsed.as_secs() < 10, "{elapsed:?}");
 }
+
+#[test]
+fn 외부에서_만든_저장바이트_검사() {
+    // 정상 문서: 형식이 맞고 다시 저장해도 안정적이면 통과
+    assert!(hwpcore::check_bytes(&load("sample1.hwpx"), Format::Hwpx).is_ok());
+    assert!(hwpcore::check_bytes(&load("blank.hwp"), Format::Hwp).is_ok());
+    // 형식 불일치(HWP 바이트를 HWPX로 저장하려 함)는 거부
+    assert!(matches!(hwpcore::check_bytes(&load("blank.hwp"), Format::Hwpx), Err(SaveError::Reopen(_))));
+    // 손상 바이트는 거부
+    let mut broken = load("sample1.hwpx");
+    broken.truncate(broken.len() / 2);
+    assert!(matches!(hwpcore::check_bytes(&broken, Format::Hwpx), Err(SaveError::Reopen(_))));
+}

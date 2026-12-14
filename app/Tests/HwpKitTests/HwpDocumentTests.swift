@@ -22,3 +22,9 @@ func 열기_렌더_검증저장(name: String) throws {
     #expect(throws: HwpError.openFailed) { try HwpDocument(data: Data("hello".utf8)) }
     #expect(throws: HwpError.openFailed) { try HwpDocument(data: Data()) }
 }
+
+@Test func 저장바이트_검사() throws {
+    try HwpCheck.verify(fixture("sample1.hwpx"), as: .hwpx)
+    #expect(throws: HwpError.saveFailed(.reopen)) { try HwpCheck.verify(fixture("blank.hwp"), as: .hwpx) }
+    #expect(throws: HwpError.saveFailed(.argument)) { try HwpCheck.verify(Data(), as: .hwp) }
+}

@@ -128,6 +128,17 @@ impl HwpDoc {
     }
 }
 
+/// 다른 경로(웹 에디터 등)에서 만든 저장 바이트를 쓰기 전에 검사한다.
+/// 1) 형식 서명이 `format`과 맞는지 2) 엔진으로 다시 열리는지
+/// 3) 같은 형식으로 한 번 더 저장해도 내용이 그대로인지(직렬화 안정성)
+pub fn check_bytes(bytes: &[u8], format: Format) -> Result<(), SaveError> {
+    if Format::detect(bytes) != Some(format) {
+        return Err(SaveError::Reopen(format!("{format:?} 형식 서명이 아니에요")));
+    }
+    let doc = HwpDoc::open(bytes).map_err(|e| SaveError::Reopen(e.0))?;
+    doc.save_verified(format).map(|_| ())
+}
+
 /// 문단 단위 지문: (텍스트, 컨트롤 수, 글자모양 구간 수)
 type ParaPrint = (String, usize, usize);
 

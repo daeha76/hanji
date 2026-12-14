@@ -134,6 +134,31 @@ pub unsafe extern "C" fn hwp_save_verified(
     }
 }
 
+/// 외부에서 만든 저장 바이트 검사 (crate::check_bytes). HWP_OK 또는 HWP_ERR_* 반환.
+/// `format`은 HWP_FORMAT_HWP 또는 HWP_FORMAT_HWPX만 허용.
+///
+/// # Safety
+/// `data`는 `len` 바이트 이상 읽을 수 있는 포인터이거나 NULL.
+#[no_mangle]
+pub unsafe extern "C" fn hwp_check_bytes(data: *const u8, len: usize, format: i32) -> i32 {
+    let fmt = match format {
+        HWP_FORMAT_HWP => Format::Hwp,
+        HWP_FORMAT_HWPX => Format::Hwpx,
+        _ => return HWP_ERR_ARGUMENT,
+    };
+    if data.is_null() || len == 0 {
+        return HWP_ERR_ARGUMENT;
+    }
+    let bytes = std::slice::from_raw_parts(data, len);
+    match catch_unwind(AssertUnwindSafe(|| crate::check_bytes(bytes, fmt))) {
+        Ok(Ok(())) => HWP_OK,
+        Ok(Err(SaveError::Serialize(_))) => HWP_ERR_SERIALIZE,
+        Ok(Err(SaveError::Reopen(_))) => HWP_ERR_REOPEN,
+        Ok(Err(SaveError::Mismatch(_))) => HWP_ERR_MISMATCH,
+        Err(_) => HWP_ERR_PANIC,
+    }
+}
+
 /// # Safety
 /// hwp_render_page_svg가 돌려준 포인터이거나 NULL.
 #[no_mangle]
