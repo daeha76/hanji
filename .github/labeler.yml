@@ -1,0 +1,21 @@
+app:
+  - changed-files:
+      - any-glob-to-any-file: ['app/OpenHWP/**', 'app/project.yml', 'app/Icon/**', 'app/scripts/**']
+quicklook:
+  - changed-files:
+      - any-glob-to-any-file: ['app/QuickLook/**', 'app/HwpKit/**']
+core:
+  - changed-files:
+      - any-glob-to-any-file: ['core/**']
+editor:
+  - changed-files:
+      - any-glob-to-any-file: ['web/**']
+documentation:
+  - changed-files:
+      - any-glob-to-any-file: ['**/*.md', 'docs/**']
+ci:
+  - changed-files:
+      - any-glob-to-any-file: ['.github/**']
+dependencies:
+  - changed-files:
+      - any-glob-to-any-file: ['core/Cargo.toml', 'core/Cargo.lock', 'web/build.sh']

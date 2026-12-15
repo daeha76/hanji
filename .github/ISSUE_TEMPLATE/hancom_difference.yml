@@ -1,0 +1,28 @@
+name: 한컴과 다른 동작 (Hancom behavior difference)
+description: 한글(Windows)에서와 단축키나 편집 동작이 다를 때 알려 주세요.
+labels: ["hancom-compat", "needs-triage"]
+body:
+  - type: input
+    id: action
+    attributes:
+      label: 기능 또는 단축키
+      placeholder: "Alt+T (문단 모양), Ctrl+N,T (표 만들기)"
+    validations:
+      required: true
+  - type: textarea
+    id: hancom
+    attributes:
+      label: 한글(Windows)에서는 어떻게 동작하나요?
+    validations:
+      required: true
+  - type: textarea
+    id: openhwp
+    attributes:
+      label: OpenHWP에서는 어떻게 동작하나요?
+    validations:
+      required: true
+  - type: input
+    id: hancom_version
+    attributes:
+      label: 비교한 한글 버전
+      placeholder: "한글 2024"

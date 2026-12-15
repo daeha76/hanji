@@ -1,0 +1,21 @@
+name: 기능 제안 (Feature request)
+description: 있으면 좋겠는 기능을 제안해 주세요.
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 어떤 불편이 있나요?
+      description: 기능보다 먼저, 해결하고 싶은 상황을 적어 주세요.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: 원하는 해결 방법
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: 참여
+      options:
+        - label: 직접 구현해 보고 싶어요

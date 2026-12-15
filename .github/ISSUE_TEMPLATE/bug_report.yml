@@ -1,0 +1,46 @@
+name: 버그 제보 (Bug report)
+description: 멈춤, 저장 문제, 화면 깨짐 등 잘못된 동작을 알려 주세요.
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        제보해 주셔서 고마워요! **개인정보나 업무 내용이 담긴 실제 문서는 첨부하지 마세요.** 공개 저장소라 누구나 볼 수 있어요.
+        보안 문제는 이슈 대신 [비공개 제보](../security/advisories/new)로 알려 주세요.
+  - type: textarea
+    id: what
+    attributes:
+      label: 무슨 일이 있었나요?
+      description: 기대한 동작과 실제 동작을 적어 주세요.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 재현 방법
+      placeholder: |
+        1. 새 문서를 연다
+        2. 표를 넣고 Ctrl+방향키를 누른다
+        3. 앱이 멈춘다
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: OpenHWP 버전 또는 커밋
+      placeholder: "0.1.0 또는 커밋 해시"
+  - type: input
+    id: macos
+    attributes:
+      label: macOS 버전과 기기
+      placeholder: "macOS 15.2, MacBook Air M2"
+  - type: dropdown
+    id: format
+    attributes:
+      label: 문서 형식
+      options: ["HWP", "HWPX", "새 문서", "모름"]
+  - type: textarea
+    id: attachments
+    attributes:
+      label: 스크린샷·재현용 문서
+      description: 재현용 문서는 같은 문제가 나는 새 문서를 직접 만들어 첨부해 주세요.

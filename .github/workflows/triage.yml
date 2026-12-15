@@ -1,0 +1,46 @@
+# 라벨 붙이기와 첫 기여자 환영.
+# pull_request_target은 포크 PR에도 쓰기 토큰을 주므로, 이 워크플로는 PR 코드를 절대 체크아웃하거나
+# 실행하지 않아요. labeler는 변경된 파일 이름만 API로 읽어요. 여기에 checkout 단계를 추가하지 마세요.
+name: Triage
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+
+jobs:
+  label:
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
+        with:
+          sync-labels: true
+
+  welcome:
+    if: github.event.action == 'opened'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/first-interaction@1c4688942c71f71d4f5502a26ea67c331730fa4d # v3.1.0
+        with:
+          issue_message: |
+            첫 이슈를 남겨 주셔서 고마워요! 🎉 메인테이너가 확인하고 답할게요.
+            재현용 문서를 올릴 때는 개인정보가 없는 파일인지 한 번 더 확인해 주세요.
+
+            Thanks for your first issue! A maintainer will take a look soon.
+          pr_message: |
+            첫 PR을 보내 주셔서 고마워요! 🎉
+            처음 기여하는 분의 PR은 메인테이너가 승인한 뒤 자동 검사(빌드·테스트·CodeQL)가 돌아요.
+            [CONTRIBUTING.md](https://github.com/daeha76/openhwp/blob/main/CONTRIBUTING.md)의 체크리스트도 확인해 주세요.
+
+            Thanks for your first pull request! CI will run after a maintainer approves it.

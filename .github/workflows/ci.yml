@@ -1,0 +1,84 @@
+# 빌드·테스트·린트. 포크 PR도 여기서 검사해요.
+# pull_request 이벤트는 포크 PR에 비밀값을 주지 않고 토큰도 읽기 전용이라 안전해요.
+# (pull_request_target은 쓰지 않아요: 그 이벤트에서 PR 코드를 실행하면 비밀값이 새어 나갈 수 있어요)
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust core (fmt · clippy · test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup component add rustfmt clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: core
+      - name: cargo fmt
+        # 기존 코드가 아직 rustfmt를 따르지 않아 경고로만 둬요. 정리 후 이 줄을 지우세요.
+        continue-on-error: true
+        run: cargo fmt --check
+      - name: cargo clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: cargo test
+        run: cargo test --locked
+
+  editor:
+    name: Editor bundle (patches apply · build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: web/build.sh
+        run: web/build.sh
+
+  macos:
+    name: macOS app (HwpKit test · xcodebuild)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: core
+      - name: Rust core (release)
+        working-directory: core
+        run: cargo build --locked --release
+      - name: HwpKit tests
+        working-directory: app/HwpKit
+        run: swift test
+      - name: Editor bundle
+        run: web/build.sh
+      - name: XcodeGen
+        run: brew install xcodegen && cd app && xcodegen
+      - name: Build app (unsigned)
+        working-directory: app
+        run: |
+          xcodebuild -project OpenHWP.xcodeproj -scheme OpenHWP -configuration Debug \
+            -destination 'platform=macOS,arch=arm64' \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" build

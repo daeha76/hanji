@@ -1,0 +1,15 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    labels: ["dependencies", "ci"]
+  - package-ecosystem: cargo
+    directory: /core
+    schedule:
+      interval: weekly
+    labels: ["dependencies", "core"]
+    # rhwp는 web/build.sh와 같은 버전으로 함께 올려야 해서 수동으로 관리해요
+    ignore:
+      - dependency-name: rhwp
