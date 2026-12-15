@@ -27,7 +27,8 @@ OpenHWP — 맥용 HWP/HWPX 편집기. rhwp(MIT) 엔진 + rhwp-studio 에디터 
 | `web/patches/0006-…` | 저장 확인(saved)이 실패해도 내보내기 잠금을 푼다(자동 저장 중 문서가 바뀌면 편집기 전체가 멈추던 문제). 앱 `HwpFileDocument`도 실패 시 release |
 | `web/patches/0007-…` | 묶음 3: 보통 모양 ⌥⇧C, 다음/이전 글꼴 ⌥⇧F/G, 이전/다음 커서 위치 ⌃= / ⌃⇧=, 문단 위/아래로 ⌥⇧↑/↓ (본문) |
 | `web/patches/0008-…` | 표 안에서 상태 표시줄에 셀 주소(A1, 블록이면 A1:B3) 표시 (데스크톱 전용) |
-| `web/patches/0009-…` | 셀 하나 크기 조절 뒤 남는 폭 0 격자 칸을 지움(wasm-bridge.resizeTableCells), 셀 주소는 보이는 칸 기준 |
+| `web/patches/0009-…` | 셀 하나 크기 조절(⌥+←/→)이 그 선을 쓰는 셀만 움직이게(여러 줄 이웃·끝 칸·선 넘기·폭 0 칸 합치기), 셀 주소는 보이는 칸 기준 |
+| `web/tools/table-resize-check.mjs` | 나눈 셀·합친 셀 표에서 셀 하나 크기 조절 무작위 점검 + 되돌리기(실행법은 hancom-keys-check 와 같음) |
 | `app/tools/freeze-check.sh` | 개발용 빌드로 실제 앱 멈춤 재현 점검(숨긴 채·점검 전용 저장소). 자동 저장 중 입력 → 복귀 → 닫기 |
 | `web/tools/hancom-more-check.mjs` | 묶음 3 브라우저 실제 키 점검(실행법은 hancom-keys-check 와 같음) |
 | `web/tools/hancom-keys-check.mjs` | 브라우저 실제 키 입력 점검(실행법은 파일 첫머리) |

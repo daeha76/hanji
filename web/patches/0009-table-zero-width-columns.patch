@@ -1,45 +1,226 @@
-diff --git a/rhwp-studio/src/core/wasm-bridge.ts b/rhwp-studio/src/core/wasm-bridge.ts
-index 14914aecb..4f0d0900e 100644
---- a/rhwp-studio/src/core/wasm-bridge.ts
-+++ b/rhwp-studio/src/core/wasm-bridge.ts
-@@ -1,3 +1,4 @@
-+import { removeZeroWidthColumns } from '../engine/table-grid-columns.ts';
- import { isHwp3Document } from './document-signature.ts';
- import { t } from '../i18n/index.ts';
- import { publishPreparedPdf } from './pdf-open';
-@@ -2429,7 +2430,10 @@ export class WasmBridge {
-     updates: TableCellResizeUpdate[],
-   ): { ok: boolean } {
-     if (!this.doc) throw new Error('문서가 로드되지 않았습니다');
--    return JSON.parse(this.doc.resizeTableCells(sec, parentPara, controlIdx, JSON.stringify(updates)));
-+    const result = JSON.parse(this.doc.resizeTableCells(sec, parentPara, controlIdx, JSON.stringify(updates)));
-+    // OpenHWP: 셀 하나 크기 조절로 생겼다가 제자리로 돌아온 폭 0 칸 경계를 지운다(보이는 칸 = 격자 칸)
-+    try { removeZeroWidthColumns(this.doc, sec, parentPara, controlIdx); } catch { /* 정리 실패는 크기 조절에 영향 없음 */ }
-+    return result;
-   }
+diff --git a/rhwp-studio/src/engine/hancom-table-actions.ts b/rhwp-studio/src/engine/hancom-table-actions.ts
+index 269a58c9f..0508de3cc 100644
+--- a/rhwp-studio/src/engine/hancom-table-actions.ts
++++ b/rhwp-studio/src/engine/hancom-table-actions.ts
+@@ -5,6 +5,7 @@
+ import type { CellBbox } from '../core/types.ts';
+ import { blockResizeUpdates, type ArrowKey, type TableKeyAction } from './hancom-table-keys.ts';
+ import { runCoalescedResize } from './coalesced-resize.ts';
++import { mergeZeroWidthColumns } from './zero-width-columns.ts';
  
-   /**
+ /** 키 한 번에 바뀌는 셀 크기 (HWPUNIT, 약 1mm) — 기존 Ctrl+방향키와 같다 */
+ const RESIZE_STEP = 300;
+@@ -42,11 +43,34 @@ function resizeCell(ih: any, key: ArrowKey): void {
+       try { stored.set(c.cellIdx, ih.wasm.getCellProperties(ctx.sec, ctx.ppi, ctx.ci, c.cellIdx).height); } catch { /* 저장 높이 없음 */ }
+     }
+   }
+-  const updates = blockResizeUpdates(range, cells, key, RESIZE_STEP, rendered, stored);
++  const widths = new Map<number, number>();
++  if (key === 'ArrowLeft' || key === 'ArrowRight') {
++    for (const c of cells) {
++      try { widths.set(c.cellIdx, ih.wasm.getCellProperties(ctx.sec, ctx.ppi, ctx.ci, c.cellIdx).width); } catch { /* 저장 너비 없음 */ }
++    }
++  }
++  const updates = blockResizeUpdates(range, cells, key, RESIZE_STEP, rendered, stored, widths);
+   if (updates.length === 0) return;
++  const sel = ih.cursor.captureCellSelection?.();
++  const cellAt = (p: { row: number; col: number }) => cells.find((c) => p.row >= c.row && p.row < c.row + c.rowSpan
++    && p.col >= c.col && p.col < c.col + c.colSpan)?.cellIdx;
++  const anchorCell = sel ? cellAt(sel.anchor) : undefined;
++  const focusCell = sel ? cellAt(sel.focus) : undefined;
+   runCoalescedResize(ih, 'hancomResizeCell', `${ctx.sec}:${ctx.ppi}:${ctx.ci}:`, (wasm: any) => {
+     wasm.resizeTableCells(ctx.sec, ctx.ppi, ctx.ci, updates);
++    mergeZeroWidthColumns(wasm.doc, ctx.sec, ctx.ppi, ctx.ci);
+   });
++  // 칸 경계가 새로 생기거나 바뀌면 엔진이 칸 번호를 다시 매긴다. 고른 셀은 그대로 두고 새 칸 번호로 옮긴다.
++  // 옛 번호를 그대로 쓰면 이어 누른 키가 옆 셀(끝 칸이면 모든 줄 끝 셀)을 움직였다.
++  if (sel && anchorCell !== undefined && focusCell !== undefined) {
++    const after = ih.wasm.getTableCellBboxes(ctx.sec, ctx.ppi, ctx.ci) as CellBbox[];
++    const at = (idx: number) => after.find((c) => c.cellIdx === idx);
++    const a = at(anchorCell); const f = at(focusCell);
++    if (a && f) {
++      ih.cursor.restoreCellSelection({ ...sel, anchor: { row: a.row, col: a.col }, focus: { row: f.row, col: f.col } });
++      ih.cursor.invalidateSelectionCellCache?.();
++    }
++  }
+   ih.updateCellSelection();
+ }
+ 
+diff --git a/rhwp-studio/src/engine/hancom-table-keys.ts b/rhwp-studio/src/engine/hancom-table-keys.ts
+index 429ca56ff..0e88d891b 100644
+--- a/rhwp-studio/src/engine/hancom-table-keys.ts
++++ b/rhwp-studio/src/engine/hancom-table-keys.ts
+@@ -127,7 +127,7 @@ export function resolveHancomTableKey(e: KeyInput, ctx: TableKeyContext): TableK
+   return resolveInCell(e);
+ }
+ 
+-type GridCell = { cellIdx: number; row: number; col: number; rowSpan: number; colSpan: number };
++export type GridCell = { cellIdx: number; row: number; col: number; rowSpan: number; colSpan: number };
+ export type BlockRange = { startRow: number; startCol: number; endRow: number; endCol: number };
+ type ResizeUpdate = { cellIdx: number; widthDelta?: number; heightDelta?: number };
+ 
+@@ -140,16 +140,19 @@ const covers = (c: GridCell, row: number, col: number) =>
+ /**
+  * 셀 블록 크기 조절(⌥/Shift+방향키): 선택한 셀들만 바뀐다.
+  *
+- * - 가로: 선택 블록의 오른쪽 경계만 움직인다. 선택한 줄마다 가장 오른쪽 셀이 늘고(줄고)
+- *   바로 오른쪽 이웃이 그만큼 받는다. 위아래 두 칸을 골랐으면 두 칸이 함께 바뀌고,
+- *   선택 밖의 줄과 표 너비는 그대로다. (엔진은 한 셀만 바꾸면 그 칸 전체를 바꾸므로
+- *   이웃 보정이 있어야 셀만 바뀐다.) 오른쪽 이웃이 없는 마지막 칸은 그 셀만 바꾼다.
++ * - 가로: 선택 블록 오른쪽 경계(격자선 g)를 옮긴다. 그 선 왼쪽 셀이 늘고(줄고) 오른쪽 셀이 그만큼 받는다.
++ *   엔진은 "모든 줄의 너비 합이 같고, 여러 줄에 걸친 셀이 줄마다 같은 자리"일 때만 칸 격자를 새로
++ *   나눈다. 어기면 격자가 엉켜 다음 조절부터 다른 칸까지 밀리고 일부 칸은 움직이지 않았다.
++ *   그래서 옮길 줄의 범위를 여러 줄 셀까지 넓혀(닫힘) 그 범위 안의 선 양쪽 셀만 바꾼다.
++ *   마지막 칸(오른쪽 이웃 없음)은 표 오른쪽 끝이라 모든 줄의 끝 셀을 함께 바꾼다(표 너비가 변함).
++ *   셀이 최소 너비(200)보다 작아지지 않게 양쪽을 같은 양만 바꾼다.
+  * - 세로: 선택 블록의 아래쪽 줄 높이를 바꾼다(같은 줄 셀은 높이를 나눠 가지므로 줄 단위).
+  *   셀에 저장된 높이가 화면 높이(내용 최소 높이)보다 작으면 처음 몇 번은 아무 변화가 없었다.
+  *   그래서 화면 높이를 기준으로 목표 높이를 잡고, 그 줄의 모든 셀을 목표 높이로 맞춘다.
+  *
+  * @param rendered 셀별 화면 높이(px). 세로 조절에만 쓴다
+  * @param stored   셀별 저장 높이(HWPUNIT). 세로 조절에만 쓴다
++ * @param widths   셀별 저장 너비(HWPUNIT). 가로 조절의 최소 너비 확인에 쓴다(없으면 확인 안 함)
+  */
+ export function blockResizeUpdates(
+   range: BlockRange,
+@@ -158,21 +161,10 @@ export function blockResizeUpdates(
+   step: number,
+   rendered: Map<number, number> = new Map(),
+   stored: Map<number, number> = new Map(),
++  widths: Map<number, number> = new Map(),
+ ): ResizeUpdate[] {
+   const delta = key === 'ArrowRight' || key === 'ArrowDown' ? step : -step;
+-  if (key === 'ArrowLeft' || key === 'ArrowRight') {
+-    const updates = new Map<number, number>();
+-    for (let row = range.startRow; row <= range.endRow; row++) {
+-      const inRow = cells.filter((c) => c.row <= row && row < c.row + c.rowSpan
+-        && c.col <= range.endCol && c.col + c.colSpan - 1 >= range.startCol);
+-      if (inRow.length === 0) continue;
+-      const edge = inRow.reduce((a, b) => (b.col + b.colSpan > a.col + a.colSpan ? b : a));
+-      if (!updates.has(edge.cellIdx)) updates.set(edge.cellIdx, delta);
+-      const neighbor = cells.find((c) => covers(c, row, edge.col + edge.colSpan));
+-      if (neighbor && !updates.has(neighbor.cellIdx)) updates.set(neighbor.cellIdx, -delta);
+-    }
+-    return [...updates].map(([cellIdx, widthDelta]) => ({ cellIdx, widthDelta }));
+-  }
++  if (key === 'ArrowLeft' || key === 'ArrowRight') return widthResize(range, cells, delta, widths);
+   const bottom = range.endRow;
+   const rowCells = cells.filter((c) => c.rowSpan === 1 && c.row === bottom);
+   const heights = rowCells.map((c) => rendered.get(c.cellIdx)).filter((h): h is number => typeof h === 'number');
+@@ -185,3 +177,93 @@ export function blockResizeUpdates(
+     .map((c) => ({ cellIdx: c.cellIdx, heightDelta: target - (stored.get(c.cellIdx) ?? target - delta) }))
+     .filter((u) => u.heightDelta !== 0);
+ }
++
++const MIN_CELL = 200;
++const rowsOf = (c: GridCell) => Array.from({ length: c.rowSpan }, (_, i) => c.row + i);
++
++/** 선택 블록 오른쪽 경계를 delta 만큼 옮기는 너비 갱신 목록 (설명은 blockResizeUpdates) */
++function widthResize(range: BlockRange, cells: GridCell[], delta: number, widths: Map<number, number>): ResizeUpdate[] {
++  const colCount = cells.reduce((m, c) => Math.max(m, c.col + c.colSpan), 0);
++  // 줄마다 블록의 오른쪽 끝 격자선
++  const lines = new Map<number, Set<number>>();
++  for (let row = range.startRow; row <= range.endRow; row++) {
++    const inRow = cells.filter((c) => c.row <= row && row < c.row + c.rowSpan
++      && c.col <= range.endCol && c.col + c.colSpan - 1 >= range.startCol);
++    if (inRow.length === 0) continue;
++    const g = Math.max(...inRow.map((c) => c.col + c.colSpan));
++    const edgeRows = inRow.filter((c) => c.col + c.colSpan === g).flatMap(rowsOf);
++    if (!lines.has(g)) lines.set(g, new Set());
++    for (const r of edgeRows) lines.get(g)!.add(r);
++  }
++  const updates = new Map<number, number>();
++  for (const [g, startRows] of lines) {
++    let left: GridCell[]; let right: GridCell[];
++    if (g >= colCount) {
++      // 표 오른쪽 끝: 줄 너비가 모두 같아야 하므로 모든 줄의 끝 셀을 함께
++      left = cells.filter((c) => c.col + c.colSpan === colCount);
++      right = [];
++    } else {
++      const rows = new Set(startRows);
++      for (;;) {
++        const touches = (c: GridCell) => rowsOf(c).some((r) => rows.has(r));
++        left = cells.filter((c) => c.col + c.colSpan === g && touches(c));
++        right = cells.filter((c) => c.col === g && touches(c));
++        const before = rows.size;
++        for (const c of [...left, ...right]) for (const r of rowsOf(c)) rows.add(r);
++        if (rows.size === before) break;
++      }
++    }
++    let d = delta;
++    const room = (list: GridCell[]) => Math.min(...list.map((c) => (widths.get(c.cellIdx) ?? Infinity) - MIN_CELL));
++    if (d < 0 && left.length) d = Math.max(d, -room(left));
++    if (d > 0 && right.length) d = Math.min(d, room(right));
++    d = clampToNeighborLines(cells, widths, colCount, g, [...left, ...right], d);
++    if (!Number.isFinite(d) || d === 0) continue;
++    for (const c of left) updates.set(c.cellIdx, (updates.get(c.cellIdx) ?? 0) + d);
++    for (const c of right) updates.set(c.cellIdx, (updates.get(c.cellIdx) ?? 0) - d);
++  }
++  return [...updates].filter(([, w]) => w !== 0).map(([cellIdx, widthDelta]) => ({ cellIdx, widthDelta }));
++}
++
++/**
++ * 옮기는 선(격자선 g)을 쓰는 셀이 모두 옮겨지면 엔진은 격자를 다시 나누지 않고 g 자리만 바꾼다.
++ * 그때 g 가 옆 격자선(g-1, g+1)을 넘어가면 칸 폭이 음수가 되어 표 전체가 어긋났다.
++ * 그런 경우에만 옆 선까지만 가게 막는다. 옆 선에 닿으면 폭 0 칸이 생기는데, 조절 직후
++ * mergeZeroWidthColumns 가 그 칸을 지워 두 선을 하나로 합친다. 그러면 다음 키부터는 다른 줄도
++ * 같은 선을 쓰게 되어 엔진이 격자를 새로 나누며 선을 넘어간다(한컴과 같음). 다른 줄도 g 를 쓰면
++ * 엔진이 격자를 새로 나눠 주므로 막지 않는다. 저장 너비를 모르면 그대로 둔다.
++ */
++function clampToNeighborLines(
++  cells: GridCell[], widths: Map<number, number>, colCount: number, g: number, moved: GridCell[], d: number,
++): number {
++  if (d === 0 || widths.size === 0) return d;
++  const movedIdx = new Set(moved.map((c) => c.cellIdx));
++  const usesLine = (c: GridCell) => c.col === g || c.col + c.colSpan === g;
++  if (cells.some((c) => usesLine(c) && !movedIdx.has(c.cellIdx))) return d;
++  const bounds = gridBounds(cells, widths, colCount);
++  if (!bounds) return d;
++  const at = bounds[g];
++  if (d > 0 && g + 1 <= colCount) return Math.min(d, Math.max(0, bounds[g + 1] - at));
++  if (d < 0 && g - 1 >= 0) return Math.max(d, -Math.max(0, at - bounds[g - 1]));
++  return d;
++}
++
++/** 저장 너비로 격자선 위치를 구한다(엔진 column_bounds 와 같은 방식). 줄마다 어긋나면 null */
++export function gridBounds(cells: GridCell[], widths: Map<number, number>, colCount: number): number[] | null {
++  const rowCount = cells.reduce((m, c) => Math.max(m, c.row + c.rowSpan), 0);
++  const bounds: (number | undefined)[] = new Array(colCount + 1).fill(undefined);
++  for (let row = 0; row < rowCount; row++) {
++    const inRow = cells.filter((c) => c.row <= row && row < c.row + c.rowSpan).sort((a, b) => a.col - b.col);
++    let x = 0;
++    for (const c of inRow) {
++      const w = widths.get(c.cellIdx);
++      if (w === undefined) return null;
++      for (const [i, pos] of [[c.col, x], [c.col + c.colSpan, x + w]] as const) {
++        if (bounds[i] === undefined) bounds[i] = pos;
++        else if (Math.abs(bounds[i]! - pos) > 2) return null;
++      }
++      x += w;
++    }
++  }
++  return bounds.every((b) => b !== undefined) ? (bounds as number[]) : null;
++}
 diff --git a/rhwp-studio/src/engine/table-grid-columns.ts b/rhwp-studio/src/engine/table-grid-columns.ts
 new file mode 100644
-index 000000000..51dda9c46
+index 000000000..6973eed16
 --- /dev/null
 +++ b/rhwp-studio/src/engine/table-grid-columns.ts
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,61 @@
 +/**
 + * OpenHWP: 표의 "보이는 칸"과 엔진 격자 칸을 맞춘다.
 + *
 + * 셀 하나만 크기를 바꾸면(⌥/⇧+방향키, 한컴과 같음) 엔진은 격자에 칸 경계를 하나 더 만든다.
 + * 되돌려 같은 자리로 가져와도 그 경계는 남아, 폭 0인 칸이 생긴다. 그러면 보이는 칸은 5개인데
 + * 격자는 6~8칸이 되어 셀 주소(H1)와 셀 블록 넓히기가 어긋났다.
-+ * - zeroWidthColumn: 폭 0인 격자 칸을 찾는다(그 칸에만 든 셀이 없을 때만 → 지워도 내용이 안 사라진다)
++ * 폭 0 칸을 지우던 정리(deleteTableColumn)는 폐기했다 — 엔진이 저장 폭으로 칸 폭을 계산해 빼므로
++ * 셀 나누기·조절을 거친 표에서 다른 칸 폭까지 바뀌었다. 다시 만들지 말 것. 주소는 보이는 칸으로 센다.
 + * - visibleColumns: 격자 경계 번호 → 보이는 칸 번호(같은 위치의 경계는 하나로 센다)
 + */
 +
 +/** 화면에 놓인 셀(엔진 getTableCellBboxes). x·w 는 화면 px — 저장 폭은 줄마다 어긋날 수 있어 배치 결과를 쓴다 */
 +export type GridCell = { row: number; col: number; rowSpan: number; colSpan: number; x: number; w: number };
 +
-+/** 같은 위치로 보는 차이 (px, 약 0.08mm) — 격자 칸을 지울 때 */
-+const SAME_POS = 0.3;
 +/** 눈으로 같은 선으로 보이는 차이 (px, 약 0.5mm) — 셀 주소를 셀 때.
 + * 셀 나누기·크기 조절을 거치면 경계가 소수점만큼 어긋난 채 남는데, 화면에선 같은 선이다 */
 +const VISIBLE_SAME = 2;
@@ -53,23 +234,6 @@ index 000000000..51dda9c46
 +    put(c.col + Math.max(1, c.colSpan), c.x + c.w);
 +  }
 +  return out;
-+}
-+
-+/** 지워도 되는 폭 0 격자 칸 번호. 없으면 null. 순수 함수 */
-+export function zeroWidthColumn(cells: readonly GridCell[], colCount: number): number | null {
-+  const b = columnBoundaries(cells);
-+  for (let j = 0; j < colCount; j++) {
-+    // 이 칸에만 든 셀이 있으면 지우면 셀이 사라진다
-+    if (cells.some((c) => c.col === j && Math.max(1, c.colSpan) === 1)) continue;
-+    const left = b.get(j);
-+    const right = b.get(j + 1);
-+    if (!left || !right) continue;
-+    const l = Math.min(...left), lMax = Math.max(...left);
-+    const r = Math.min(...right), rMax = Math.max(...right);
-+    if (lMax - l > SAME_POS || rMax - r > SAME_POS) continue; // 줄마다 위치가 다르면 손대지 않는다
-+    if (Math.abs(r - l) <= SAME_POS) return j;
-+  }
-+  return null;
 +}
 +
 +/** 격자 경계 번호 → 보이는 경계 번호. 위치를 모르는 경계는 그대로 둔다. 순수 함수 */
@@ -104,19 +268,77 @@ index 000000000..51dda9c46
 +  }
 +  return { cells, colCount: dims.colCount };
 +}
+diff --git a/rhwp-studio/src/engine/zero-width-columns.ts b/rhwp-studio/src/engine/zero-width-columns.ts
+new file mode 100644
+index 000000000..19815f09d
+--- /dev/null
++++ b/rhwp-studio/src/engine/zero-width-columns.ts
+@@ -0,0 +1,66 @@
++/**
++ * OpenHWP: 셀 크기 조절로 생긴 폭 0 칸을 지워 두 격자선을 하나로 합친다.
++ *
++ * 한 줄에만 있는 칸 경계를 다른 줄의 경계에 딱 맞추면(⌥+방향키) 엔진 격자에 폭 0 칸이 남는다.
++ * 엔진 화면 배치는 폭 0 칸을 기본 폭(1800, 약 6mm)으로 그려 표가 넓어지고, 같은 자리의 두 선은
++ * 다른 줄이 쓰는 선이 아니라서 다음 키로 넘어가지도 못했다(칸 순서가 뒤집힘).
++ *
++ * 엔진 칸 지우기(deleteTableColumn)는 지운 칸 폭을 저장값이 아니라 계산 폭으로 빼는데, 폭 0 칸은
++ * 기본 폭 1800 으로 계산되어 그 칸에 걸친 셀들이 1800 씩 좁아진다. 그래서 지운 뒤 셀 너비를
++ * 지우기 전 값으로 되돌린다. 예전 정리(화면 좌표로 찾고 되돌리지 않음)는 다른 칸 폭까지 바꿔 폐기했다.
++ */
++import { gridBounds, type GridCell } from './hancom-table-keys.ts';
 +
-+/** 크기 조절 뒤 남은 폭 0 격자 칸을 지운다. 지운 칸 수를 돌려준다 */
-+export function removeZeroWidthColumns(doc: any, sec: number, ppi: number, ci: number): number {
-+  let removed = 0;
-+  for (let guard = 0; guard < 64; guard++) {
-+    const { cells, colCount } = readGridCells(doc, sec, ppi, ci);
-+    const j = zeroWidthColumn(cells, colCount);
-+    if (j === null) break;
-+    const r = JSON.parse(doc.deleteTableColumn(sec, ppi, ci, j));
-+    if (!r?.ok) break;
-+    removed++;
++export type StoredCell = GridCell & { width: number };
++
++/** 경계 사이가 이 값 이하이면 같은 선(엔진 격자 재구성과 같은 2HU) */
++const SAME_LINE = 2;
++
++/** 지울 폭 0 칸 번호. 그 칸에만 든 셀이 있으면(내용 보호) 고르지 않는다. 순수 함수 */
++export function zeroWidthColumn(cells: readonly StoredCell[], colCount: number): number | null {
++  const bounds = gridBounds([...cells], new Map(cells.map((c) => [c.cellIdx, c.width])), colCount);
++  if (!bounds || colCount <= 1) return null;
++  for (let k = 0; k < colCount; k++) {
++    if (bounds[k + 1] - bounds[k] > SAME_LINE) continue;
++    if (cells.some((c) => c.col === k && c.colSpan === 1)) continue;
++    return k;
 +  }
-+  return removed;
++  return null;
++}
++
++/** 칸 k 를 지운 뒤 각 셀이 지우기 전 너비로 돌아가도록 할 갱신 목록. 순수 함수 */
++export function widthRestore(before: readonly StoredCell[], k: number, after: readonly StoredCell[]): { cellIdx: number; widthDelta: number }[] {
++  const out: { cellIdx: number; widthDelta: number }[] = [];
++  for (const b of before) {
++    const col = b.col > k ? b.col - 1 : b.col;
++    const a = after.find((c) => c.row === b.row && c.col === col);
++    if (a && a.width !== b.width) out.push({ cellIdx: a.cellIdx, widthDelta: b.width - a.width });
++  }
++  return out;
++}
++
++function readStoredCells(doc: any, sec: number, ppi: number, ci: number): { cells: StoredCell[]; colCount: number } {
++  const dims = JSON.parse(doc.getTableDimensions(sec, ppi, ci));
++  const cells: StoredCell[] = [];
++  for (let i = 0; i < dims.cellCount; i++) {
++    const info = JSON.parse(doc.getCellInfo(sec, ppi, ci, i));
++    const width = JSON.parse(doc.getCellProperties(sec, ppi, ci, i)).width;
++    cells.push({ cellIdx: i, row: info.row, col: info.col, rowSpan: info.rowSpan, colSpan: info.colSpan, width });
++  }
++  return { cells, colCount: dims.colCount };
++}
++
++/** 폭 0 칸을 모두 지운다(셀 너비는 그대로). 지운 칸 수를 돌려준다 */
++export function mergeZeroWidthColumns(doc: any, sec: number, ppi: number, ci: number): number {
++  let merged = 0;
++  for (;;) {
++    const { cells, colCount } = readStoredCells(doc, sec, ppi, ci);
++    const k = zeroWidthColumn(cells, colCount);
++    if (k === null || merged >= colCount) return merged;
++    doc.deleteTableColumn(sec, ppi, ci, k);
++    const after = readStoredCells(doc, sec, ppi, ci).cells;
++    const fix = widthRestore(cells, k, after);
++    if (fix.length) doc.resizeTableCells(sec, ppi, ci, JSON.stringify(fix));
++    merged++;
++  }
 +}
 diff --git a/rhwp-studio/src/ui/cell-address-status.ts b/rhwp-studio/src/ui/cell-address-status.ts
 index 72082548e..18ecd8a9a 100644
@@ -191,15 +413,84 @@ index 72082548e..18ecd8a9a 100644
    for (const e of ['cursor-format-changed', 'cell-selection-phase-changed', 'document-changed', 'table-object-selection-changed']) {
      eventBus.on(e, schedule);
    }
+diff --git a/rhwp-studio/tests/hancom-table-keys.test.ts b/rhwp-studio/tests/hancom-table-keys.test.ts
+index 26d276a76..0e9995724 100644
+--- a/rhwp-studio/tests/hancom-table-keys.test.ts
++++ b/rhwp-studio/tests/hancom-table-keys.test.ts
+@@ -57,14 +57,44 @@ const one = (r: number, c: number) => ({ startRow: r, startCol: c, endRow: r, en
+ 
+ test('Option+방향키: 셀 하나면 그 셀 경계만 움직이고 같은 줄 이웃이 받는다', () => {
+   assert.deepEqual(blockResizeUpdates(one(1, 1), grid, 'ArrowRight', 300), [{ cellIdx: 4, widthDelta: 300 }, { cellIdx: 5, widthDelta: -300 }]);
+-  assert.deepEqual(blockResizeUpdates(one(1, 2), grid, 'ArrowLeft', 300), [{ cellIdx: 5, widthDelta: -300 }]);
++  // 마지막 칸은 표 오른쪽 끝: 줄 너비가 모두 같아야 엔진이 격자를 유지하므로 모든 줄 끝 셀을 함께
++  assert.deepEqual(blockResizeUpdates(one(1, 2), grid, 'ArrowLeft', 300), [
++    { cellIdx: 2, widthDelta: -300 }, { cellIdx: 5, widthDelta: -300 }, { cellIdx: 8, widthDelta: -300 },
++  ]);
++});
++
++// 2×2 로 나눈 셀이 든 표: 줄0 [0:A][1:B(2칸)][2:C], 줄1 [3:A(2줄)][4:b1][5:b2][6:C(2줄)], 줄2 [7:b3][8:b4]
++const splitGrid = [
++  { cellIdx: 0, row: 0, col: 0, rowSpan: 1, colSpan: 1 }, { cellIdx: 1, row: 0, col: 1, rowSpan: 1, colSpan: 2 }, { cellIdx: 2, row: 0, col: 3, rowSpan: 1, colSpan: 1 },
++  { cellIdx: 3, row: 1, col: 0, rowSpan: 2, colSpan: 1 }, { cellIdx: 4, row: 1, col: 1, rowSpan: 1, colSpan: 1 }, { cellIdx: 5, row: 1, col: 2, rowSpan: 1, colSpan: 1 },
++  { cellIdx: 6, row: 1, col: 3, rowSpan: 2, colSpan: 1 }, { cellIdx: 7, row: 2, col: 1, rowSpan: 1, colSpan: 1 }, { cellIdx: 8, row: 2, col: 2, rowSpan: 1, colSpan: 1 },
++];
++
++test('Option+방향키: 여러 줄에 걸친 이웃이면 그 줄들의 같은 선 양쪽 셀을 함께 (줄 너비 합 유지)', () => {
++  // 위쪽 하위 칸 b2 오른쪽 경계 → 이웃 C(2줄)가 아래 줄까지 걸쳐 b4 도 함께 줄어야 한다
++  assert.deepEqual(blockResizeUpdates(one(1, 2), splitGrid, 'ArrowLeft', 300), [
++    { cellIdx: 5, widthDelta: -300 }, { cellIdx: 8, widthDelta: -300 }, { cellIdx: 6, widthDelta: 300 },
++  ]);
++  // 하위 칸 사이 선은 그 줄에만
++  assert.deepEqual(blockResizeUpdates(one(2, 1), splitGrid, 'ArrowRight', 300), [{ cellIdx: 7, widthDelta: 300 }, { cellIdx: 8, widthDelta: -300 }]);
++  // 첫 칸 A(2줄)의 오른쪽 선: b1·b3 이 함께 받는다
++  assert.deepEqual(blockResizeUpdates(one(1, 0), splitGrid, 'ArrowRight', 300), [
++    { cellIdx: 3, widthDelta: 300 }, { cellIdx: 4, widthDelta: -300 }, { cellIdx: 7, widthDelta: -300 },
++  ]);
++});
++
++test('Option+방향키: 셀이 최소 너비(200)보다 작아지지 않게 양쪽을 같은 양만', () => {
++  const widths = new Map([[3, 8390], [4, 300], [7, 4195]]);
++  assert.deepEqual(blockResizeUpdates(one(1, 0), splitGrid, 'ArrowRight', 300, new Map(), new Map(), widths), [
++    { cellIdx: 3, widthDelta: 100 }, { cellIdx: 4, widthDelta: -100 }, { cellIdx: 7, widthDelta: -100 },
++  ]);
+ });
+ 
+ test('Option+방향키: 위아래 두 칸을 고르면 두 칸이 함께 넓어진다', () => {
+   const range = { startRow: 0, startCol: 1, endRow: 1, endCol: 1 };
+   assert.deepEqual(blockResizeUpdates(range, grid, 'ArrowRight', 300), [
+-    { cellIdx: 1, widthDelta: 300 }, { cellIdx: 2, widthDelta: -300 },
+-    { cellIdx: 4, widthDelta: 300 }, { cellIdx: 5, widthDelta: -300 },
++    { cellIdx: 1, widthDelta: 300 }, { cellIdx: 4, widthDelta: 300 },
++    { cellIdx: 2, widthDelta: -300 }, { cellIdx: 5, widthDelta: -300 },
+   ]);
+   // 가로로 두 칸이면 오른쪽 끝 경계만 움직인다
+   const wide = { startRow: 1, startCol: 0, endRow: 1, endCol: 1 };
+@@ -92,3 +122,16 @@ test('이어 누르는 크기 키는 되돌리기 한 번으로 합친다', () =
+   assert.equal(canContinueResizeRun(run, { ...next, redoEmpty: false }), false, '되돌린 직후');
+   assert.equal(canContinueResizeRun(run, { ...next, now: 1000 + RESIZE_RUN_WINDOW_MS }), false, '간격이 길면 새로 기록');
+ });
++
++test('Option+방향키: 그 선을 쓰는 셀이 모두 움직이면 옆 선까지만 간다(칸 순서 뒤집힘 방지)', () => {
++  // 3칸 한 줄 + 아래 줄 [0+1 합침][2]: 위 줄 첫 선(1000)은 위 줄만 쓰므로 선 전체가 움직인다
++  const g2 = [
++    { cellIdx: 0, row: 0, col: 0, rowSpan: 1, colSpan: 1 }, { cellIdx: 1, row: 0, col: 1, rowSpan: 1, colSpan: 1 }, { cellIdx: 2, row: 0, col: 2, rowSpan: 1, colSpan: 1 },
++    { cellIdx: 3, row: 1, col: 0, rowSpan: 1, colSpan: 2 }, { cellIdx: 4, row: 1, col: 2, rowSpan: 1, colSpan: 1 },
++  ];
++  const widths = new Map([[0, 1000], [1, 1000], [2, 1000], [3, 2000], [4, 1000]]);
++  // 첫 선을 오른쪽으로: 다음 선(2000)까지 1000 남았지만 이웃 최소 너비로 800 까지
++  assert.deepEqual(blockResizeUpdates(one(0, 0), g2, 'ArrowRight', 3000, new Map(), new Map(), widths), [{ cellIdx: 0, widthDelta: 800 }, { cellIdx: 1, widthDelta: -800 }]);
++  // 둘째 선(2000)은 아래 줄도 쓰므로 막지 않는다 → 엔진이 격자를 새로 나눈다
++  assert.deepEqual(blockResizeUpdates(one(0, 1), g2, 'ArrowLeft', 300, new Map(), new Map(), widths), [{ cellIdx: 1, widthDelta: -300 }, { cellIdx: 2, widthDelta: 300 }]);
++});
 diff --git a/rhwp-studio/tests/table-grid-columns.test.ts b/rhwp-studio/tests/table-grid-columns.test.ts
 new file mode 100644
-index 000000000..c5c0b1a93
+index 000000000..474f821cf
 --- /dev/null
 +++ b/rhwp-studio/tests/table-grid-columns.test.ts
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,37 @@
 +import test from 'node:test';
 +import assert from 'node:assert/strict';
-+import { columnBoundaries, visibleColumns, zeroWidthColumn, type GridCell } from '../src/engine/table-grid-columns.ts';
++import { columnBoundaries, visibleColumns, type GridCell } from '../src/engine/table-grid-columns.ts';
 +
 +const W = 112;
 +const cell = (row: number, col: number, colSpan: number, x: number, w: number): GridCell => ({ row, col, rowSpan: 1, colSpan, x, w });
@@ -210,20 +501,9 @@ index 000000000..c5c0b1a93
 +  cell(1, 0, 1, 0, W), cell(1, 1, 1, W, W), cell(1, 2, 2, 2 * W, W), cell(1, 4, 1, 3 * W, W), cell(1, 5, 1, 4 * W, W),
 +];
 +
-+test('폭 0 격자 칸을 찾는다', () => {
++test('격자 경계마다 놓인 위치', () => {
 +  assert.deepEqual([...new Set(columnBoundaries(split).get(2))], [2 * W]);
 +  assert.deepEqual([...new Set(columnBoundaries(split).get(3))], [2 * W]);
-+  assert.equal(zeroWidthColumn(split, 6), 2);
-+});
-+
-+test('실제로 넓어진 칸은 지우지 않는다', () => {
-+  const widened = split.map((c) => (c.row === 0 && c.col === 1 ? { ...c, w: W + 8 } : c.row === 0 && c.col === 3 ? { ...c, x: 2 * W + 8, w: W - 8 } : c));
-+  assert.equal(zeroWidthColumn(widened, 6), null);
-+});
-+
-+test('그 칸에만 든 셀이 있으면 지우지 않는다(내용 보호)', () => {
-+  const lone: GridCell[] = [cell(0, 0, 1, 0, W), cell(0, 1, 1, W, 0), cell(0, 2, 1, W, W)];
-+  assert.equal(zeroWidthColumn(lone, 3), null);
 +});
 +
 +test('보이는 칸 번호: 같은 위치 경계는 하나로', () => {
@@ -233,7 +513,6 @@ index 000000000..c5c0b1a93
 +
 +test('정상 표는 그대로', () => {
 +  const ok: GridCell[] = [0, 1, 2].map((col) => cell(0, col, 1, col * W, W));
-+  assert.equal(zeroWidthColumn(ok, 3), null);
 +  assert.deepEqual([0, 1, 2, 3].map(visibleColumns(ok)), [0, 1, 2, 3]);
 +});
 +
@@ -245,5 +524,49 @@ index 000000000..c5c0b1a93
 +  ];
 +  const vis = visibleColumns(cells);
 +  assert.deepEqual([0, 1, 2, 3, 4, 5].map(vis), [0, 1, 2, 3, 3, 4]);
-+  assert.equal(zeroWidthColumn(cells, 5), null, '폭이 있는 칸은 지우지 않는다');
++});
+diff --git a/rhwp-studio/tests/zero-width-columns.test.ts b/rhwp-studio/tests/zero-width-columns.test.ts
+new file mode 100644
+index 000000000..49bc8212b
+--- /dev/null
++++ b/rhwp-studio/tests/zero-width-columns.test.ts
+@@ -0,0 +1,39 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { zeroWidthColumn, widthRestore, type StoredCell } from '../src/engine/zero-width-columns.ts';
++
++const c = (cellIdx: number, row: number, col: number, colSpan: number, width: number): StoredCell =>
++  ({ cellIdx, row, col, rowSpan: 1, colSpan, width });
++
++// 2줄 표. 위 줄 B 경계를 오른쪽 줄 경계(1000)까지 옮겨 폭 0 칸(번호 2)이 생긴 상태
++const before = [
++  c(0, 0, 0, 1, 1000), c(1, 0, 1, 2, 1000), c(2, 0, 3, 1, 1000),
++  c(3, 1, 0, 1, 1000), c(4, 1, 1, 1, 1000), c(5, 1, 2, 2, 1000),
++];
++
++test('폭 0 칸을 찾고, 폭이 있는 표는 그대로', () => {
++  assert.equal(zeroWidthColumn(before, 4), 2);
++  const ok = [c(0, 0, 0, 1, 1000), c(1, 0, 1, 1, 1000)];
++  assert.equal(zeroWidthColumn(ok, 2), null);
++});
++
++test('그 칸에만 든 셀이 있으면 지우지 않는다(내용 보호)', () => {
++  const lone = [c(0, 0, 0, 1, 1000), c(1, 0, 1, 1, 0), c(2, 0, 2, 1, 1000)];
++  assert.equal(zeroWidthColumn(lone, 3), null);
++});
++
++test('줄마다 경계가 어긋난 표는 건드리지 않는다', () => {
++  const broken = [c(0, 0, 0, 1, 900), c(1, 0, 1, 1, 1000), c(2, 1, 0, 1, 1000), c(3, 1, 1, 1, 1000)];
++  assert.equal(zeroWidthColumn(broken, 2), null);
++});
++
++test('칸을 지운 뒤 엔진이 걸친 셀에서 뺀 기본 폭(1800)을 되돌린다', () => {
++  // 엔진은 칸 번호를 당기고, 걸친 셀에서 계산 폭을 뺀다(너비가 그보다 작으면 그대로). 바뀐 셀만 되돌린다
++  const after = [
++    c(0, 0, 0, 1, 1000), c(1, 0, 1, 1, 1000), c(2, 0, 2, 1, 1000),
++    c(3, 1, 0, 1, 1000), c(4, 1, 1, 1, 1000), c(5, 1, 2, 1, 1000),
++  ];
++  assert.deepEqual(widthRestore(before, 2, after), []);
++  const shrunk = after.map((x) => (x.cellIdx === 1 ? { ...x, width: 800 } : x));
++  assert.deepEqual(widthRestore(before, 2, shrunk), [{ cellIdx: 1, widthDelta: 200 }]);
 +});
