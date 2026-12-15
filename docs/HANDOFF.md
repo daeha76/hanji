@@ -30,7 +30,7 @@ OpenHWP — 맥용 HWP/HWPX 편집기. rhwp(MIT) 엔진 + rhwp-studio 에디터 
 | `web/tools/hancom-keys-check.mjs` | 브라우저 실제 키 입력 점검(실행법은 파일 첫머리) |
 | `docs/hancom-shortcuts.md` | 한컴 단축키 335개 vs rhwp-studio 비교표 |
 
-- `--selftest`는 2026-12-15 이 세션 환경(원격 실행)에서 설치본·새 빌드 모두 아무 출력 없이 멈춤 → 로그인한 화면에서 다시 확인 필요
+- `--selftest` 멈춤은 고쳐짐(2026-12-15): 원인은 ① 켜져 있는 OpenHWP와 웹 저장소 충돌(점검은 전용 저장소) ② 전용 저장소의 "로컬 글꼴 감지" 안내창(점검 때 자동으로 닫음) ③ macOS가 인자의 파일 경로를 문서로 열기(점검 때 `NSTreatUnknownArgumentsAsOpen` 끔)
 - 자동 점검: `OpenHWP.app/Contents/MacOS/OpenHWP --selftest <입력> <출력>` (에디터 로딩→불러오기→저장 바이트→코어 검증→쓰기)
 - Studio 테스트: `cd web/.vendor/rhwp-0.9.2/rhwp-studio && node --test tests/*.test.ts` — 기존 실패 약 30개는 sparse 체크아웃에 없는 글꼴·샘플 때문. **변경 전후 실패 목록 비교로 판정**
 - 설치본: `~/Applications/OpenHWP.app` (Release 빌드를 ditto로 복사 후 lsregister)

@@ -5,6 +5,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let delegate = AppDelegate()
 
     static func main() {
+        // 자동 점검은 인자로 받은 파일 경로를 macOS가 문서로 열지 않게 한다.
+        // (출력 파일이 아직 없으면 오류창이 떠 점검이 멈추고, 있으면 창이 하나 더 열린다)
+        if CommandLine.arguments.contains("--selftest") {
+            UserDefaults.standard.register(defaults: ["NSTreatUnknownArgumentsAsOpen": "NO"])
+        }
         let app = NSApplication.shared
         app.delegate = delegate
         app.mainMenu = MainMenu.make()
