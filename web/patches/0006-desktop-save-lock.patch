@@ -1,0 +1,38 @@
+diff --git a/rhwp-studio/src/desktop/desktop-host.ts b/rhwp-studio/src/desktop/desktop-host.ts
+index bb8e3d4d2..22f22a97c 100644
+--- a/rhwp-studio/src/desktop/desktop-host.ts
++++ b/rhwp-studio/src/desktop/desktop-host.ts
+@@ -289,9 +289,17 @@ export class DesktopHost implements DesktopFileCommands {
+ 
+   private async finishSave(params: Record<string, unknown>): Promise<DesktopState> {
+     const exported = this.pendingExport;
+-    const revision = readRevision(params);
+-    if (!exported || !sameRevision(exported.revision, revision)) throw new Error('저장할 문서가 바뀌었습니다.');
+-    this.assertRevision(revision);
++    try {
++      const revision = readRevision(params);
++      if (!exported || !sameRevision(exported.revision, revision)) throw new Error('저장할 문서가 바뀌었습니다.');
++      this.assertRevision(revision);
++      readFileName(params.fileName);
++    } catch (error) {
++      // OpenHWP: 저장 확인이 실패해도 내보내기 잠금은 반드시 푼다. 앱이 release 를 보내지 않으면
++      // 편집기 전체가 inert 로 남아 키 입력·창 닫기가 모두 멈췄다(표 수정 뒤 자동 저장 중 문서 변경).
++      this.clearTransfers();
++      throw error;
++    }
+     const fileName = readFileName(params.fileName);
+     this.pendingExport = undefined;
+     this.committing = true;
+diff --git a/rhwp-studio/tests/desktop-host.test.ts b/rhwp-studio/tests/desktop-host.test.ts
+index 96726c4fb..6c829cc76 100644
+--- a/rhwp-studio/tests/desktop-host.test.ts
++++ b/rhwp-studio/tests/desktop-host.test.ts
+@@ -106,6 +106,8 @@ test('save acknowledgement and recovery discard require the exact document revis
+   assert.equal((await app.send('saved', { fileName, ...revision })).ok, false);
+   assert.equal(app.saved, 0);
+   assert.equal(app.state.dirty, true);
++  // 저장 확인이 실패하면 앱의 release 없이도 잠금이 풀린다(편집기 멈춤 방지)
++  assert.equal(app.locks, 0);
+   assert.equal((await app.send('release')).ok, true);
+   assert.equal(app.locks, 0);
+   assert.equal((await app.send('discard', revision)).ok, false);

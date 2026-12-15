@@ -143,7 +143,12 @@ final class HwpFileDocument: NSDocument {
                     self.verifiedBytes = nil
                     Task { @MainActor in
                         if error == nil, saveOperation != .autosaveElsewhereOperation {
-                            try? await bridge.markSaved(fileName: url.lastPathComponent, exported)
+                            do {
+                                try await bridge.markSaved(fileName: url.lastPathComponent, exported)
+                            } catch {
+                                // 저장 중 문서가 바뀌면 확인이 거절된다. 잠금을 풀지 않으면 편집기가 멈춘다
+                                await bridge.release()
+                            }
                         } else {
                             await bridge.release()
                         }
