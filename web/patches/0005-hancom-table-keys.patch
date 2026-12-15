@@ -14,10 +14,10 @@ index 0f55693bd..a7796daca 100644
    {
 diff --git a/rhwp-studio/src/engine/coalesced-resize.ts b/rhwp-studio/src/engine/coalesced-resize.ts
 new file mode 100644
-index 000000000..eec8a2fdb
+index 000000000..096bef7a7
 --- /dev/null
 +++ b/rhwp-studio/src/engine/coalesced-resize.ts
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,86 @@
 +/**
 + * OpenHWP: 표 크기 키를 이어 누를 때 되돌리기 기록을 한 번으로 합친다.
 + *
@@ -72,6 +72,7 @@ index 000000000..eec8a2fdb
 +    run.at = now;
 +    const pos = ih.cursor.getPosition();
 +    ih.refreshAfterOperation(undefined, 'full', operationType, pos, pos);
++    syncCellSelectionGrid(ih);
 +    return;
 +  }
 +  ih.executeOperation({
@@ -83,19 +84,38 @@ index 000000000..eec8a2fdb
 +    },
 +  });
 +  ih._openhwpResizeRun = { top: stackTop(), tableKey, operationType, at: now };
++  syncCellSelectionGrid(ih);
++}
++
++/**
++ * 크기 조절로 셀 경계가 새로 생기면 표의 격자(칸 수·셀 위치)가 바뀐다. 셀 블록이 옛 격자
++ * (칸 수·셀 목록 캐시)를 그대로 쓰면 선택을 한 칸 넓힐 때 엉뚱한 칸까지 잡혔다. 새 격자로 맞춘다.
++ */
++export function syncCellSelectionGrid(ih: any): void {
++  const cursor = ih.cursor;
++  const ctx = cursor?.cellTableCtx;
++  if (!ctx) return;
++  try {
++    const path = ctx.cellPath && ctx.cellPath.length > 1 ? ctx.cellPath : undefined;
++    const dims = path
++      ? ih.wasm.getTableDimensionsByPath(ctx.sec, ctx.ppi, JSON.stringify(path))
++      : ih.wasm.getTableDimensions(ctx.sec, ctx.ppi, ctx.ci);
++    cursor.cellTableCtx = { ...ctx, rowCount: dims.rowCount, colCount: dims.colCount };
++  } catch { /* 표가 사라졌으면 그대로 둔다 */ }
++  cursor.invalidateSelectionCellCache?.();
 +}
 diff --git a/rhwp-studio/src/engine/hancom-table-actions.ts b/rhwp-studio/src/engine/hancom-table-actions.ts
 new file mode 100644
-index 000000000..7f0d9a677
+index 000000000..269a58c9f
 --- /dev/null
 +++ b/rhwp-studio/src/engine/hancom-table-actions.ts
-@@ -0,0 +1,204 @@
+@@ -0,0 +1,213 @@
 +/**
 + * OpenHWP 데스크톱 전용 한컴 표 단축키 실행부. 판정은 hancom-table-keys.ts.
 + * InputHandler 에 붙여 부른다: runHancomTableAction.call(inputHandler, action)
 + */
 +import type { CellBbox } from '../core/types.ts';
-+import { cellOnlyResizeUpdates, type ArrowKey, type TableKeyAction } from './hancom-table-keys.ts';
++import { blockResizeUpdates, type ArrowKey, type TableKeyAction } from './hancom-table-keys.ts';
 +import { runCoalescedResize } from './coalesced-resize.ts';
 +
 +/** 키 한 번에 바뀌는 셀 크기 (HWPUNIT, 약 1mm) — 기존 Ctrl+방향키와 같다 */
@@ -117,16 +137,25 @@ index 000000000..7f0d9a677
 +  return { sec: ctx.sec, ppi: ctx.ppi, ci: ctx.ci };
 +}
 +
-+/** 그 셀 하나만 크기 조절. 이어 누르면 되돌리기 한 번으로 합친다. */
++/** 선택한 셀(블록)만 크기 조절. 이어 누르면 되돌리기 한 번으로 합친다. */
 +function resizeCell(ih: any, key: ArrowKey): void {
 +  const ctx = tableContext(ih);
-+  const focus = ih.cursor.getCellSelectionFocus();
-+  if (!ctx || !focus) return;
-+  const bboxes: CellBbox[] = ih.wasm.getTableCellBboxes(ctx.sec, ctx.ppi, ctx.ci);
-+  const cell = bboxes.find((b) => focus.row >= b.row && focus.row < b.row + b.rowSpan
-+    && focus.col >= b.col && focus.col < b.col + b.colSpan);
-+  if (!cell) return;
-+  const updates = cellOnlyResizeUpdates(cell, bboxes, key, RESIZE_STEP);
++  const range = ih.cursor.getSelectedCellRange?.();
++  if (!ctx || !range) return;
++  const seen = new Set<number>();
++  const cells: CellBbox[] = (ih.wasm.getTableCellBboxes(ctx.sec, ctx.ppi, ctx.ci) as CellBbox[])
++    .filter((b) => !seen.has(b.cellIdx) && seen.add(b.cellIdx));
++  const rendered = new Map<number, number>();
++  const stored = new Map<number, number>();
++  if (key === 'ArrowUp' || key === 'ArrowDown') {
++    for (const c of cells) {
++      if (c.row + c.rowSpan - 1 !== range.endRow) continue;
++      rendered.set(c.cellIdx, c.h);
++      try { stored.set(c.cellIdx, ih.wasm.getCellProperties(ctx.sec, ctx.ppi, ctx.ci, c.cellIdx).height); } catch { /* 저장 높이 없음 */ }
++    }
++  }
++  const updates = blockResizeUpdates(range, cells, key, RESIZE_STEP, rendered, stored);
++  if (updates.length === 0) return;
 +  runCoalescedResize(ih, 'hancomResizeCell', `${ctx.sec}:${ctx.ppi}:${ctx.ci}:`, (wasm: any) => {
 +    wasm.resizeTableCells(ctx.sec, ctx.ppi, ctx.ci, updates);
 +  });
@@ -296,10 +325,10 @@ index 000000000..7f0d9a677
 +}
 diff --git a/rhwp-studio/src/engine/hancom-table-keys.ts b/rhwp-studio/src/engine/hancom-table-keys.ts
 new file mode 100644
-index 000000000..f82fe8fc9
+index 000000000..429ca56ff
 --- /dev/null
 +++ b/rhwp-studio/src/engine/hancom-table-keys.ts
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,187 @@
 +/**
 + * OpenHWP 데스크톱 전용 한컴 표 단축키 판정 (순수 함수, DOM 없이 단위 테스트).
 + *
@@ -429,24 +458,63 @@ index 000000000..f82fe8fc9
 +  return resolveInCell(e);
 +}
 +
++type GridCell = { cellIdx: number; row: number; col: number; rowSpan: number; colSpan: number };
++export type BlockRange = { startRow: number; startCol: number; endRow: number; endCol: number };
++type ResizeUpdate = { cellIdx: number; widthDelta?: number; heightDelta?: number };
++
++/** 1px(96dpi) = 75 HWPUNIT */
++export const PX_TO_HWP = 75;
++
++const covers = (c: GridCell, row: number, col: number) =>
++  c.row <= row && row < c.row + c.rowSpan && c.col <= col && col < c.col + c.colSpan;
++
 +/**
-+ * 셀 하나만 크기 조절(Option/Shift+방향키): 그 셀의 오른쪽(아래) 경계만 움직인다.
-+ * 같은 줄의 오른쪽 이웃이 반대로 받아 다른 줄·다른 칸의 너비는 그대로, 표 너비도 그대로다.
-+ * (엔진은 한 셀만 바꾸면 그 칸 전체를 바꾸므로 이웃 보정이 있어야 셀 하나만 바뀐다)
-+ * 오른쪽 이웃이 없는 마지막 칸은 그 셀만 바꾼다. 세로는 그 셀 높이만.
++ * 셀 블록 크기 조절(⌥/Shift+방향키): 선택한 셀들만 바뀐다.
++ *
++ * - 가로: 선택 블록의 오른쪽 경계만 움직인다. 선택한 줄마다 가장 오른쪽 셀이 늘고(줄고)
++ *   바로 오른쪽 이웃이 그만큼 받는다. 위아래 두 칸을 골랐으면 두 칸이 함께 바뀌고,
++ *   선택 밖의 줄과 표 너비는 그대로다. (엔진은 한 셀만 바꾸면 그 칸 전체를 바꾸므로
++ *   이웃 보정이 있어야 셀만 바뀐다.) 오른쪽 이웃이 없는 마지막 칸은 그 셀만 바꾼다.
++ * - 세로: 선택 블록의 아래쪽 줄 높이를 바꾼다(같은 줄 셀은 높이를 나눠 가지므로 줄 단위).
++ *   셀에 저장된 높이가 화면 높이(내용 최소 높이)보다 작으면 처음 몇 번은 아무 변화가 없었다.
++ *   그래서 화면 높이를 기준으로 목표 높이를 잡고, 그 줄의 모든 셀을 목표 높이로 맞춘다.
++ *
++ * @param rendered 셀별 화면 높이(px). 세로 조절에만 쓴다
++ * @param stored   셀별 저장 높이(HWPUNIT). 세로 조절에만 쓴다
 + */
-+export function cellOnlyResizeUpdates(
-+  cell: { cellIdx: number; row: number; col: number; rowSpan: number; colSpan: number },
-+  cells: { cellIdx: number; row: number; col: number; rowSpan: number; colSpan: number }[],
++export function blockResizeUpdates(
++  range: BlockRange,
++  cells: GridCell[],
 +  key: ArrowKey,
 +  step: number,
-+): { cellIdx: number; widthDelta?: number; heightDelta?: number }[] {
++  rendered: Map<number, number> = new Map(),
++  stored: Map<number, number> = new Map(),
++): ResizeUpdate[] {
 +  const delta = key === 'ArrowRight' || key === 'ArrowDown' ? step : -step;
-+  if (key === 'ArrowUp' || key === 'ArrowDown') return [{ cellIdx: cell.cellIdx, heightDelta: delta }];
-+  const updates = [{ cellIdx: cell.cellIdx, widthDelta: delta }];
-+  const neighbor = cells.find((c) => c.col === cell.col + cell.colSpan && c.row <= cell.row && cell.row < c.row + c.rowSpan);
-+  if (neighbor) updates.push({ cellIdx: neighbor.cellIdx, widthDelta: -delta });
-+  return updates;
++  if (key === 'ArrowLeft' || key === 'ArrowRight') {
++    const updates = new Map<number, number>();
++    for (let row = range.startRow; row <= range.endRow; row++) {
++      const inRow = cells.filter((c) => c.row <= row && row < c.row + c.rowSpan
++        && c.col <= range.endCol && c.col + c.colSpan - 1 >= range.startCol);
++      if (inRow.length === 0) continue;
++      const edge = inRow.reduce((a, b) => (b.col + b.colSpan > a.col + a.colSpan ? b : a));
++      if (!updates.has(edge.cellIdx)) updates.set(edge.cellIdx, delta);
++      const neighbor = cells.find((c) => covers(c, row, edge.col + edge.colSpan));
++      if (neighbor && !updates.has(neighbor.cellIdx)) updates.set(neighbor.cellIdx, -delta);
++    }
++    return [...updates].map(([cellIdx, widthDelta]) => ({ cellIdx, widthDelta }));
++  }
++  const bottom = range.endRow;
++  const rowCells = cells.filter((c) => c.rowSpan === 1 && c.row === bottom);
++  const heights = rowCells.map((c) => rendered.get(c.cellIdx)).filter((h): h is number => typeof h === 'number');
++  if (rowCells.length === 0 || heights.length === 0) {
++    const fallback = cells.find((c) => covers(c, bottom, range.startCol));
++    return fallback ? [{ cellIdx: fallback.cellIdx, heightDelta: delta }] : [];
++  }
++  const target = Math.max(PX_TO_HWP, Math.round(Math.max(...heights) * PX_TO_HWP) + delta);
++  return rowCells
++    .map((c) => ({ cellIdx: c.cellIdx, heightDelta: target - (stored.get(c.cellIdx) ?? target - delta) }))
++    .filter((u) => u.heightDelta !== 0);
 +}
 diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
 index 170e6f495..b43f6d3d5 100755
@@ -597,13 +665,13 @@ index 1140ff544..bbbaf8055 100644
      overlay.className = 'modal-overlay';
 diff --git a/rhwp-studio/tests/hancom-table-keys.test.ts b/rhwp-studio/tests/hancom-table-keys.test.ts
 new file mode 100644
-index 000000000..daa18aa39
+index 000000000..26d276a76
 --- /dev/null
 +++ b/rhwp-studio/tests/hancom-table-keys.test.ts
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,94 @@
 +import { test } from 'node:test';
 +import assert from 'node:assert/strict';
-+import { cellOnlyResizeUpdates, resolveHancomTableKey } from '../src/engine/hancom-table-keys.ts';
++import { blockResizeUpdates, resolveHancomTableKey } from '../src/engine/hancom-table-keys.ts';
 +import { canContinueResizeRun, RESIZE_RUN_WINDOW_MS } from '../src/engine/coalesced-resize.ts';
 +
 +type K = Partial<Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>>;
@@ -656,10 +724,31 @@ index 000000000..daa18aa39
 +const grid = [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => ({ cellIdx: r * 3 + c, row: r, col: c, rowSpan: 1, colSpan: 1 })));
 +
 +
-+test('Option+방향키: 그 셀 경계만 움직이고 같은 줄 이웃이 받는다', () => {
-+  assert.deepEqual(cellOnlyResizeUpdates(grid[4], grid, 'ArrowRight', 300), [{ cellIdx: 4, widthDelta: 300 }, { cellIdx: 5, widthDelta: -300 }]);
-+  assert.deepEqual(cellOnlyResizeUpdates(grid[5], grid, 'ArrowLeft', 300), [{ cellIdx: 5, widthDelta: -300 }]);
-+  assert.deepEqual(cellOnlyResizeUpdates(grid[4], grid, 'ArrowUp', 300), [{ cellIdx: 4, heightDelta: -300 }]);
++const one = (r: number, c: number) => ({ startRow: r, startCol: c, endRow: r, endCol: c });
++
++test('Option+방향키: 셀 하나면 그 셀 경계만 움직이고 같은 줄 이웃이 받는다', () => {
++  assert.deepEqual(blockResizeUpdates(one(1, 1), grid, 'ArrowRight', 300), [{ cellIdx: 4, widthDelta: 300 }, { cellIdx: 5, widthDelta: -300 }]);
++  assert.deepEqual(blockResizeUpdates(one(1, 2), grid, 'ArrowLeft', 300), [{ cellIdx: 5, widthDelta: -300 }]);
++});
++
++test('Option+방향키: 위아래 두 칸을 고르면 두 칸이 함께 넓어진다', () => {
++  const range = { startRow: 0, startCol: 1, endRow: 1, endCol: 1 };
++  assert.deepEqual(blockResizeUpdates(range, grid, 'ArrowRight', 300), [
++    { cellIdx: 1, widthDelta: 300 }, { cellIdx: 2, widthDelta: -300 },
++    { cellIdx: 4, widthDelta: 300 }, { cellIdx: 5, widthDelta: -300 },
++  ]);
++  // 가로로 두 칸이면 오른쪽 끝 경계만 움직인다
++  const wide = { startRow: 1, startCol: 0, endRow: 1, endCol: 1 };
++  assert.deepEqual(blockResizeUpdates(wide, grid, 'ArrowRight', 300), [{ cellIdx: 4, widthDelta: 300 }, { cellIdx: 5, widthDelta: -300 }]);
++});
++
++test('Option+↓: 화면 높이 기준으로 그 줄 셀 전부를 같은 높이로 (처음 몇 번 무반응 없음)', () => {
++  const rendered = new Map([[3, 17], [4, 17], [5, 17]]);
++  const stored = new Map([[3, 282], [4, 282], [5, 282]]);
++  const target = 17 * 75 + 300;
++  assert.deepEqual(blockResizeUpdates(one(1, 1), grid, 'ArrowDown', 300, rendered, stored), [
++    { cellIdx: 3, heightDelta: target - 282 }, { cellIdx: 4, heightDelta: target - 282 }, { cellIdx: 5, heightDelta: target - 282 },
++  ]);
 +});
 +
 +test('이어 누르는 크기 키는 되돌리기 한 번으로 합친다', () => {

@@ -346,7 +346,22 @@ const b2 = await boxes();
 await goCell(0); await press('F5'); await press('Meta+ArrowRight');
 const b3 = await boxes();
 check('셀 블록: ⌘+→ 칸 전체 너비', w(b3, 0) > w(b2, 0) && w(b3, 3) > w(b2, 3) && w(b3, 6) > w(b2, 6), JSON.stringify({ b2: b2.map((b) => b.w), b3: b3.map((b) => b.w) }));
-await press('Escape');
+await press('Escape'); await press('Control+z');
+// 위아래 두 칸을 고르고 Option+→ : 두 칸이 함께 넓어지고 셋째 줄은 그대로, 선택 넓히기는 한 셀씩
+const bm0 = await boxes();
+await goCell(1); await press('F5'); await press('F5'); await press('ArrowDown');
+for (let i = 0; i < 5; i++) await press('Alt+ArrowRight');
+const bm1 = await boxes();
+check('셀 블록: 두 칸 선택 Option+→ 두 칸이 함께 넓어짐', w(bm1, 1) > w(bm0, 1) && w(bm1, 4) === w(bm1, 1) && w(bm1, 7) === w(bm0, 7), JSON.stringify({ bm0: bm0.map((b) => b.w), bm1: bm1.map((b) => b.w) }));
+await press('ArrowRight');
+const selAfter = await page.evaluate(() => window.__inputHandler.cursor.getResolvedCellSelection().cellIndices);
+check('셀 블록: 선택 넓히기 한 번에 오른쪽 셀 한 칸만', JSON.stringify(selAfter) === JSON.stringify([1, 2, 4, 5]), JSON.stringify(selAfter));
+await press('Escape'); await press('Control+z');
+const hh = () => page.evaluate((T) => window.__wasm.getTableCellBboxes(0, T.P, T.C).map((b) => Math.round(b.h)), T);
+const h0 = await hh();
+await goCell(4); await press('F5'); await press('Alt+ArrowDown'); const h1 = await hh();
+check('셀 블록: Option+↓ 첫 번에 그 줄이 바로 높아짐(다른 줄 그대로)', h1[4] > h0[4] && h1[3] === h1[4] && h1[0] === h0[0] && h1[7] === h0[7], JSON.stringify({ h0, h1 }));
+await press('Escape'); await press('Control+z');
 // 셀 안 Shift+방향키로 셀을 넘어가면 셀 블록이 되고 글자 입력이 막힌 상태로 남지 않는다
 await goCell(4); await page.keyboard.type('ab');
 await press('Shift+ArrowLeft'); await press('Shift+ArrowLeft'); await press('Shift+ArrowLeft'); await page.waitForTimeout(50);
