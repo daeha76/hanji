@@ -21,10 +21,10 @@ index 14914aecb..4f0d0900e 100644
    /**
 diff --git a/rhwp-studio/src/engine/table-grid-columns.ts b/rhwp-studio/src/engine/table-grid-columns.ts
 new file mode 100644
-index 000000000..8b1487eb9
+index 000000000..51dda9c46
 --- /dev/null
 +++ b/rhwp-studio/src/engine/table-grid-columns.ts
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,93 @@
 +/**
 + * OpenHWP: 표의 "보이는 칸"과 엔진 격자 칸을 맞춘다.
 + *
@@ -35,30 +35,22 @@ index 000000000..8b1487eb9
 + * - visibleColumns: 격자 경계 번호 → 보이는 칸 번호(같은 위치의 경계는 하나로 센다)
 + */
 +
-+export type GridCell = { row: number; col: number; rowSpan: number; colSpan: number; width: number };
++/** 화면에 놓인 셀(엔진 getTableCellBboxes). x·w 는 화면 px — 저장 폭은 줄마다 어긋날 수 있어 배치 결과를 쓴다 */
++export type GridCell = { row: number; col: number; rowSpan: number; colSpan: number; x: number; w: number };
 +
-+/** 같은 위치로 보는 차이 (HWPUNIT, 약 0.02mm) */
-+const SAME_POS = 2;
++/** 같은 위치로 보는 차이 (px, 약 0.08mm) — 격자 칸을 지울 때 */
++const SAME_POS = 0.3;
++/** 눈으로 같은 선으로 보이는 차이 (px, 약 0.5mm) — 셀 주소를 셀 때.
++ * 셀 나누기·크기 조절을 거치면 경계가 소수점만큼 어긋난 채 남는데, 화면에선 같은 선이다 */
++const VISIBLE_SAME = 2;
 +
-+/** 격자 경계 번호 → 그 경계가 놓인 가로 위치(줄마다 하나씩). 순수 함수 */
++/** 격자 경계 번호 → 그 경계가 놓인 가로 위치(셀마다 하나씩). 순수 함수 */
 +export function columnBoundaries(cells: readonly GridCell[]): Map<number, number[]> {
-+  const rows = new Set<number>();
-+  for (const c of cells) for (let r = c.row; r < c.row + Math.max(1, c.rowSpan); r++) rows.add(r);
 +  const out = new Map<number, number[]>();
 +  const put = (k: number, x: number) => { const a = out.get(k); if (a) a.push(x); else out.set(k, [x]); };
-+  for (const r of rows) {
-+    const inRow = cells
-+      .filter((c) => c.row <= r && r < c.row + Math.max(1, c.rowSpan))
-+      .sort((a, b) => a.col - b.col);
-+    let x = 0;
-+    let next = inRow[0]?.col ?? 0;
-+    for (const c of inRow) {
-+      if (c.col !== next) break; // 줄 중간이 비면(깨진 표) 그 뒤는 믿지 않는다
-+      put(c.col, x);
-+      x += c.width;
-+      next = c.col + Math.max(1, c.colSpan);
-+      put(next, x);
-+    }
++  for (const c of cells) {
++    put(c.col, c.x);
++    put(c.col + Math.max(1, c.colSpan), c.x + c.w);
 +  }
 +  return out;
 +}
@@ -87,24 +79,28 @@ index 000000000..8b1487eb9
 +  for (const [k, xs] of b) pos.set(k, xs[0]);
 +  const distinct: number[] = [];
 +  for (const x of [...pos.values()].sort((a, c) => a - c)) {
-+    if (distinct.length === 0 || x - distinct[distinct.length - 1] > SAME_POS) distinct.push(x);
++    if (distinct.length === 0 || x - distinct[distinct.length - 1] > VISIBLE_SAME) distinct.push(x);
 +  }
 +  return (k: number) => {
 +    const x = pos.get(k);
 +    if (x === undefined) return k;
-+    const i = distinct.findIndex((d) => Math.abs(d - x) <= SAME_POS);
-+    return i < 0 ? k : i;
++    let best = -1;
++    for (let i = 0; i < distinct.length; i++) {
++      if (Math.abs(distinct[i] - x) <= VISIBLE_SAME && (best < 0 || Math.abs(distinct[i] - x) < Math.abs(distinct[best] - x))) best = i;
++    }
++    return best < 0 ? k : best;
 +  };
 +}
 +
-+/** 최외곽 표의 셀 격자 정보를 읽는다 */
++/** 최외곽 표의 셀 배치를 읽는다(셀마다 한 번) */
 +export function readGridCells(doc: any, sec: number, ppi: number, ci: number): { cells: GridCell[]; colCount: number } {
 +  const dims = JSON.parse(doc.getTableDimensions(sec, ppi, ci));
++  const seen = new Set<number>();
 +  const cells: GridCell[] = [];
-+  for (let i = 0; i < dims.cellCount; i++) {
-+    const info = JSON.parse(doc.getCellInfo(sec, ppi, ci, i));
-+    const props = JSON.parse(doc.getCellProperties(sec, ppi, ci, i));
-+    cells.push({ row: info.row, col: info.col, rowSpan: info.rowSpan, colSpan: info.colSpan, width: props.width });
++  for (const c of JSON.parse(doc.getTableCellBboxes(sec, ppi, ci))) {
++    if (seen.has(c.cellIdx)) continue;
++    seen.add(c.cellIdx);
++    cells.push({ row: c.row, col: c.col, rowSpan: c.rowSpan, colSpan: c.colSpan, x: c.x, w: c.w });
 +  }
 +  return { cells, colCount: dims.colCount };
 +}
@@ -197,46 +193,36 @@ index 72082548e..18ecd8a9a 100644
    }
 diff --git a/rhwp-studio/tests/table-grid-columns.test.ts b/rhwp-studio/tests/table-grid-columns.test.ts
 new file mode 100644
-index 000000000..d1fe59d6c
+index 000000000..c5c0b1a93
 --- /dev/null
 +++ b/rhwp-studio/tests/table-grid-columns.test.ts
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,50 @@
 +import test from 'node:test';
 +import assert from 'node:assert/strict';
 +import { columnBoundaries, visibleColumns, zeroWidthColumn, type GridCell } from '../src/engine/table-grid-columns.ts';
 +
-+const W = 8000;
++const W = 112;
++const cell = (row: number, col: number, colSpan: number, x: number, w: number): GridCell => ({ row, col, rowSpan: 1, colSpan, x, w });
++
 +/** 5칸 × 2줄 표에서 첫 줄 B칸만 ⌥→ 후 ⌥← 로 제자리 → 격자 6칸, 3번째 격자 칸 폭 0 */
 +const split: GridCell[] = [
-+  { row: 0, col: 0, rowSpan: 1, colSpan: 1, width: W },
-+  { row: 0, col: 1, rowSpan: 1, colSpan: 2, width: W },
-+  { row: 0, col: 3, rowSpan: 1, colSpan: 1, width: W },
-+  { row: 0, col: 4, rowSpan: 1, colSpan: 1, width: W },
-+  { row: 0, col: 5, rowSpan: 1, colSpan: 1, width: W },
-+  { row: 1, col: 0, rowSpan: 1, colSpan: 1, width: W },
-+  { row: 1, col: 1, rowSpan: 1, colSpan: 1, width: W },
-+  { row: 1, col: 2, rowSpan: 1, colSpan: 2, width: W },
-+  { row: 1, col: 4, rowSpan: 1, colSpan: 1, width: W },
-+  { row: 1, col: 5, rowSpan: 1, colSpan: 1, width: W },
++  cell(0, 0, 1, 0, W), cell(0, 1, 2, W, W), cell(0, 3, 1, 2 * W, W), cell(0, 4, 1, 3 * W, W), cell(0, 5, 1, 4 * W, W),
++  cell(1, 0, 1, 0, W), cell(1, 1, 1, W, W), cell(1, 2, 2, 2 * W, W), cell(1, 4, 1, 3 * W, W), cell(1, 5, 1, 4 * W, W),
 +];
 +
 +test('폭 0 격자 칸을 찾는다', () => {
-+  assert.deepEqual([...new Set(columnBoundaries(split).get(2))], [W * 2]);
-+  assert.deepEqual([...new Set(columnBoundaries(split).get(3))], [W * 2]);
++  assert.deepEqual([...new Set(columnBoundaries(split).get(2))], [2 * W]);
++  assert.deepEqual([...new Set(columnBoundaries(split).get(3))], [2 * W]);
 +  assert.equal(zeroWidthColumn(split, 6), 2);
 +});
 +
 +test('실제로 넓어진 칸은 지우지 않는다', () => {
-+  const widened = split.map((c) => (c.row === 0 && c.col === 1 ? { ...c, width: W + 600 } : c.row === 0 && c.col === 3 ? { ...c, width: W - 600 } : c));
++  const widened = split.map((c) => (c.row === 0 && c.col === 1 ? { ...c, w: W + 8 } : c.row === 0 && c.col === 3 ? { ...c, x: 2 * W + 8, w: W - 8 } : c));
 +  assert.equal(zeroWidthColumn(widened, 6), null);
 +});
 +
 +test('그 칸에만 든 셀이 있으면 지우지 않는다(내용 보호)', () => {
-+  const lone: GridCell[] = [
-+    { row: 0, col: 0, rowSpan: 1, colSpan: 1, width: W },
-+    { row: 0, col: 1, rowSpan: 1, colSpan: 1, width: 0 },
-+    { row: 0, col: 2, rowSpan: 1, colSpan: 1, width: W },
-+  ];
++  const lone: GridCell[] = [cell(0, 0, 1, 0, W), cell(0, 1, 1, W, 0), cell(0, 2, 1, W, W)];
 +  assert.equal(zeroWidthColumn(lone, 3), null);
 +});
 +
@@ -246,7 +232,18 @@ index 000000000..d1fe59d6c
 +});
 +
 +test('정상 표는 그대로', () => {
-+  const ok: GridCell[] = [0, 1, 2].map((col) => ({ row: 0, col, rowSpan: 1, colSpan: 1, width: W }));
++  const ok: GridCell[] = [0, 1, 2].map((col) => cell(0, col, 1, col * W, W));
 +  assert.equal(zeroWidthColumn(ok, 3), null);
 +  assert.deepEqual([0, 1, 2, 3].map(visibleColumns(ok)), [0, 1, 2, 3]);
++});
++
++test('셀 나누기·조절 뒤 경계가 조금(화면 1~2px) 어긋나도 같은 칸으로 센다', () => {
++  // 위 블록의 오른쪽 하위 칸은 490.0 에서, 옆 칸은 490.1·491.2 에서 시작
++  const cells: GridCell[] = [
++    cell(0, 0, 1, 117.2, 186.5), cell(0, 1, 2, 303.6, 186.5), cell(0, 4, 1, 490.1, 186.5),
++    cell(1, 0, 1, 117.2, 186.5), cell(1, 1, 1, 303.6, 93.2), cell(1, 2, 1, 396.8, 93.2), cell(1, 3, 1, 490.0, 1.2), cell(1, 4, 1, 491.2, 185.4),
++  ];
++  const vis = visibleColumns(cells);
++  assert.deepEqual([0, 1, 2, 3, 4, 5].map(vis), [0, 1, 2, 3, 3, 4]);
++  assert.equal(zeroWidthColumn(cells, 5), null, '폭이 있는 칸은 지우지 않는다');
 +});
