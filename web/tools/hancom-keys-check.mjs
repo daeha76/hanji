@@ -290,6 +290,97 @@ const pgB = await page.evaluate(() => window.__wasm.pageCount);
 await press('Control+Enter');
 check('대조: 표 밖 Ctrl+Enter 쪽 나누기', (await paraCount()) === pc2 + 1 && (await page.evaluate(() => window.__wasm.pageCount)) === pgB + 1, '');
 
+// ── 표 단축키 묶음 (새 3×3 표) ─────────────────────────
+const T = await page.evaluate(() => {
+  const w = window.__wasm; const ih = window.__inputHandler;
+  const n = w.getParagraphCount(0) - 1;
+  const r = w.createTable(0, n, w.getParagraphLength(0, n), 3, 3);
+  ih.afterEdit?.();
+  return { P: r.paraIdx, C: r.controlIdx };
+});
+const goCell = (cell) => page.evaluate(({ T, cell }) => { const ih = window.__inputHandler; ih.cursor.moveTo({ sectionIndex: 0, paragraphIndex: T.P, charOffset: 0, parentParaIndex: T.P, controlIndex: T.C, cellIndex: cell, cellParaIndex: 0 }); ih.updateCaret(); ih.textarea.focus(); }, { T, cell });
+const cellOf = () => page.evaluate(() => window.__inputHandler.getCursorPosition().cellIndex);
+const textOf = (cell) => page.evaluate(({ T, cell }) => { const w = window.__wasm; return w.getTextInCell(0, T.P, T.C, cell, 0, 0, w.getCellParagraphLength(0, T.P, T.C, cell, 0)); }, { T, cell });
+const boxes = () => page.evaluate((T) => window.__wasm.getTableCellBboxes(0, T.P, T.C).map((b) => ({ i: b.cellIdx, row: b.row, col: b.col, w: Math.round(b.w), h: Math.round(b.h) })), T);
+const inSel = () => page.evaluate(() => window.__inputHandler.cursor.isInCellSelectionMode());
+const overlayOpen = () => page.evaluate(() => !!document.querySelector('.modal-overlay'));
+const activeTab = () => page.evaluate(() => document.querySelector('.modal-overlay .dialog-tab.active')?.dataset.tab ?? null);
+
+await goCell(0);
+await press('Alt+ArrowRight'); const mc1 = await cellOf();
+await press('Alt+ArrowDown'); const mc2 = await cellOf();
+check('표: Alt+방향키 셀 이동', mc1 === 1 && mc2 === 4, JSON.stringify({ mc1, mc2 }));
+
+await goCell(3); await page.keyboard.type('2');
+await goCell(4); await page.keyboard.type('5');
+await goCell(5);
+await press('Control+Shift+h'); const sumH = await textOf(5);
+await goCell(8); await press('Control+Shift+v'); const sumV = await textOf(8);
+check('표: Ctrl+Shift+H 가로 합계 / Ctrl+Shift+V 세로 합계', sumH.trim() === '7' && sumV.trim() === '7', JSON.stringify({ sumH, sumV }));
+
+await goCell(1); await press('Control+Tab'); const tabT = await textOf(1);
+check('표: Ctrl+Tab 셀 안에 탭', tabT === '\t', JSON.stringify(tabT));
+await press('Control+z');
+
+const b0 = await boxes();
+await goCell(4); await press('F5'); await press('Shift+ArrowRight');
+const b1 = await boxes();
+const w = (bs, i) => bs.find((b) => b.i === i)?.w;
+check('셀 블록: Shift+→ 그 셀만 넓어지고 이웃이 좁아짐', w(b1, 4) > w(b0, 4) && w(b1, 5) < w(b0, 5) && w(b1, 1) === w(b0, 1) && w(b1, 7) === w(b0, 7), JSON.stringify({ b0: b0.map((b) => b.w), b1: b1.map((b) => b.w) }));
+await press('Control+z');
+const b2 = await boxes();
+await goCell(0); await press('F5'); await press('Alt+ArrowRight');
+const b3 = await boxes();
+const rowW = (bs, r) => bs.filter((b) => b.row === r).reduce((a, b) => a + b.w, 0);
+check('셀 블록: Alt+→ 칸 전체가 넓어지고 표 너비는 그대로', w(b3, 0) > w(b2, 0) && w(b3, 6) > w(b2, 6) && Math.abs(rowW(b3, 0) - rowW(b2, 0)) <= 1, JSON.stringify({ b2: b2.map((b) => b.w), b3: b3.map((b) => b.w) }));
+await press('Escape');
+
+await goCell(4); await press('F5'); await press('F7');
+const rC = await page.evaluate(() => window.__inputHandler.cursor.getSelectedCellRange());
+await press('F8');
+const rR = await page.evaluate(() => window.__inputHandler.cursor.getSelectedCellRange());
+check('셀 블록: F7 칸 전체 / F8 줄 전체', rC.startRow === 0 && rC.endRow === 2 && rC.startCol === 1 && rC.endCol === 1 && rR.startCol === 0 && rR.endCol === 2 && rR.startRow === 1 && rR.endRow === 1, JSON.stringify({ rC, rR }));
+// 줄 전체가 선택된 채 W: 줄 너비를 같게 (앞에서 Alt+→ 로 0칸이 넓어진 상태)
+await press('w');
+const b4 = await boxes();
+const r1 = b4.filter((b) => b.row === 1).map((b) => b.w);
+check('셀 블록: W 셀 너비를 같게', Math.max(...r1) - Math.min(...r1) <= 1, JSON.stringify(r1));
+await press('Escape');
+
+await goCell(4); await press('F5'); await press('p'); const pOpen = await overlayOpen(); await press('Escape');
+await goCell(4); await press('F5'); await press('c'); const cTab = await activeTab(); await press('Escape');
+check('셀 블록: P 셀 속성 / C 배경 탭', pOpen && cTab === 'background', JSON.stringify({ pOpen, cTab }));
+
+await goCell(4); await press('F5'); await press('Enter');
+const editMode = !(await inSel()) && (await cellOf()) === 4;
+await press('Shift+F5'); const ext = await page.evaluate(() => window.__inputHandler.cursor.getCellSelectionPhase());
+await press('Shift+Escape');
+const out = await pos();
+check('셀 블록: Enter 편집 모드 / Shift+F5 확장 / Shift+Esc 표 빠져나가기', editMode && ext === 2 && out.parentParaIndex === undefined, JSON.stringify({ editMode, ext, out }));
+
+// 표 개체 선택: P 속성 창, Ctrl+E 지우기
+await goCell(0);
+await page.evaluate(() => { const ih = window.__inputHandler; ih.cursor.enterTableObjectSelection(); ih.eventBus.emit('table-object-selection-changed', true); });
+await press('l'); const lTab = await activeTab(); await press('Escape');
+const tables0 = await page.evaluate((T) => { try { window.__wasm.getTableDimensions(0, T.P, T.C); return 1; } catch { return 0; } }, T);
+await page.evaluate(() => { const ih = window.__inputHandler; if (!ih.cursor.isInTableObjectSelection()) { ih.cursor.enterTableObjectSelection(); } });
+await goCell(0);
+await page.evaluate(() => { const ih = window.__inputHandler; ih.cursor.enterTableObjectSelection(); ih.eventBus.emit('table-object-selection-changed', true); });
+await press('Control+e');
+const tables1 = await page.evaluate((T) => { try { window.__wasm.getTableDimensions(0, T.P, T.C); return 1; } catch { return 0; } }, T);
+check('표 선택: L 테두리 탭 / Ctrl+E 표 지우기', lTab === 'border' && tables0 === 1 && tables1 === 0, JSON.stringify({ lTab, tables0, tables1 }));
+
+// 한컴 Ctrl+N,T: 그리드 피커가 아니라 '표 만들기' 창이 바로 뜨고 Enter 로 만든다
+await page.evaluate(() => { const ih = window.__inputHandler; const n = window.__wasm.getParagraphCount(0) - 1; ih.cursor.moveTo({ sectionIndex: 0, paragraphIndex: n, charOffset: window.__wasm.getParagraphLength(0, n) }); ih.updateCaret(); ih.textarea.focus(); });
+const tc0 = await page.evaluate(() => window.__wasm.getParagraphCount(0));
+await press('Control+n'); await press('t'); await page.waitForTimeout(300);
+const ntTitle = await page.evaluate(() => document.querySelector('.modal-overlay .dialog-title')?.textContent ?? null);
+const ntFocusIn = await page.evaluate(() => !!document.activeElement?.closest('.modal-overlay'));
+await press('Enter'); await page.waitForTimeout(300);
+const tc1 = await page.evaluate(() => window.__wasm.getParagraphCount(0));
+const ntClosed = await page.evaluate(() => !document.querySelector('.modal-overlay'));
+check('Ctrl+N,T 표 만들기 창 → Enter 로 표 생성', !!ntTitle && ntFocusIn && ntClosed && tc1 > tc0, JSON.stringify({ ntTitle, ntFocusIn, ntClosed, tc0, tc1 }));
+
 for (const r of results) console.log(r.join(' | '));
 console.log('console errors/warnings:', logs.filter((l) => !/font|글꼴|Font/.test(l)).slice(0, 8));
 await browser.close();
