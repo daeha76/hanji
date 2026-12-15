@@ -1,0 +1,356 @@
+diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
+index 559b4f860..b2c51a1bb 100644
+--- a/rhwp-studio/index.html
++++ b/rhwp-studio/index.html
+@@ -408,6 +408,8 @@
+           <div class="md-item disabled" data-cmd="table:transpose-paste"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.transposePaste.label">행/열 바꿈 붙여넣기</span></div>
+           <div class="md-item disabled" data-cmd="table:flip"><span class="md-icon"></span><span class="md-label">표 뒤집기</span><span class="md-shortcut">T</span></div>
+           <div class="md-item disabled" data-cmd="table:madang"><span class="md-icon"></span><span class="md-label">표마당</span></div>
++          <div class="md-item" data-cmd="table:draw"><span class="md-icon"></span><span class="md-label">표 그리기</span></div>
++          <div class="md-item" data-cmd="table:eraser"><span class="md-icon"></span><span class="md-label">표 지우개</span></div>
+           <div class="md-sep"></div>
+           <div class="md-item disabled" data-cmd="table:autofill"><span class="md-icon"></span><span class="md-label">표 자동 채우기</span><span class="md-shortcut">A</span></div>
+           <div class="md-item disabled" data-cmd="table:sort"><span class="md-icon"></span><span class="md-label">정렬</span></div>
+diff --git a/rhwp-studio/src/command/commands/table-tools.ts b/rhwp-studio/src/command/commands/table-tools.ts
+index 1b0810b43..0cc02253c 100644
+--- a/rhwp-studio/src/command/commands/table-tools.ts
++++ b/rhwp-studio/src/command/commands/table-tools.ts
+@@ -13,6 +13,7 @@ import type { FlipMode } from '@/engine/table-flip';
+ import type { SortFormat, SortKey } from '@/engine/table-sort';
+ import type { SplitMode, JoinMode } from '@/engine/table-text-convert';
+ import { openTableMadang } from '@/ui/table-madang-dialog';
++import { toggleTableDraw } from '@/ui/table-draw-mode';
+ 
+ const tell = (message: string) => showToast({ message });
+ const inTableAny = (ctx: EditorContext) => ctx.inTable || ctx.inCellSelectionMode || ctx.inTableObjectSelection;
+@@ -156,4 +157,6 @@ export const tableToolCommands: CommandDef[] = [
+       void openTableMadang(ih);
+     },
+   },
++  { id: 'table:draw', label: '표 그리기', canExecute: () => true, execute(s) { const ih = s.getInputHandler(); if (ih) toggleTableDraw(ih, 'draw'); } },
++  { id: 'table:eraser', label: '표 지우개', canExecute: () => true, execute(s) { const ih = s.getInputHandler(); if (ih) toggleTableDraw(ih, 'erase'); } },
+ ];
+diff --git a/rhwp-studio/src/engine/table-draw.ts b/rhwp-studio/src/engine/table-draw.ts
+new file mode 100644
+index 000000000..cc4316018
+--- /dev/null
++++ b/rhwp-studio/src/engine/table-draw.ts
+@@ -0,0 +1,139 @@
++/**
++ * OpenHWP: 표 그리기·표 지우개 (한컴 [입력-표-표 그리기 / 표 지우개]) — 그은 선을 표 편집으로 바꾼다.
++ *
++ * 표 그리기(연필)
++ *  - 표 안을 가로로 그으면 선이 지나간 셀들을 그 높이에서 위아래로 나눈다(일부 구간만 그으면 그 셀만).
++ *  - 세로로 그으면 지나간 셀들을 그 위치에서 좌우로 나눈다. 내용은 위·왼쪽 셀에 남는다(한컴).
++ *  - 빈 곳에 사각형을 그리면 그 크기의 1×1 표를 만든다.
++ * 표 지우개
++ *  - 지울 선을 따라 그으면, 선 양쪽 셀이 같은 폭(높이)으로 맞닿아 있으면 두 셀을 합친다.
++ *  - 그렇지 않으면 그 선을 투명 선(선 없음)으로 만든다.
++ * 좌표는 쪽 좌표(px, 확대 전). 판정은 순수 함수, 적용은 문서 함수로 나눴다.
++ */
++import type { TableLoc } from './table-ref.ts';
++
++export type Box = { cellIdx: number; row: number; col: number; rowSpan: number; colSpan: number; x: number; y: number; w: number; h: number };
++export type Pt = { x: number; y: number };
++export type Stroke = { horizontal: boolean; at: number; from: number; to: number };
++
++/** 이만큼(px) 가까우면 같은 선으로 본다 */
++export const SNAP = 4;
++/** 셀 가장자리에서 이만큼(px) 안쪽에서만 나눈다(너무 얇은 셀 방지) */
++const EDGE = 3;
++const PX_TO_HWP = 75;
++
++/** 끌기 두 점 → 가로/세로 획 (순수 함수) */
++export function strokeOf(a: Pt, b: Pt): Stroke {
++  const horizontal = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y);
++  return horizontal
++    ? { horizontal, at: a.y, from: Math.min(a.x, b.x), to: Math.max(a.x, b.x) }
++    : { horizontal, at: a.x, from: Math.min(a.y, b.y), to: Math.max(a.y, b.y) };
++}
++
++const span = (c: Box, h: boolean) => (h ? [c.x, c.x + c.w] : [c.y, c.y + c.h]);
++const across = (c: Box, h: boolean) => (h ? [c.y, c.y + c.h] : [c.x, c.x + c.w]);
++
++/** 획이 셀의 절반 넘게 지나가는가 */
++function covers(c: Box, s: Stroke): boolean {
++  const [a, b] = span(c, s.horizontal);
++  const overlap = Math.min(b, s.to) - Math.max(a, s.from);
++  return overlap > (b - a) / 2;
++}
++
++/** 표 그리기: 나눌 셀과 나눌 비율(위·왼쪽 몫 0~1) (순수 함수) */
++export function planSplit(cells: Box[], s: Stroke): { cellIdx: number; ratio: number }[] {
++  const out: { cellIdx: number; ratio: number }[] = [];
++  for (const c of cells) {
++    const [lo, hi] = across(c, s.horizontal);
++    if (s.at <= lo + EDGE || s.at >= hi - EDGE || !covers(c, s)) continue;
++    out.push({ cellIdx: c.cellIdx, ratio: (s.at - lo) / (hi - lo) });
++  }
++  return out;
++}
++
++/** 표 지우개: 합칠 셀 쌍, 또는 선을 지울(투명) 셀 가장자리 (순수 함수) */
++export function planErase(cells: Box[], s: Stroke): { merges: [Box, Box][]; clears: { cellIdx: number; side: 'top' | 'bottom' | 'left' | 'right' }[] } {
++  const h = s.horizontal;
++  const before = cells.filter((c) => Math.abs(across(c, h)[1] - s.at) <= SNAP && covers(c, s));
++  const after = cells.filter((c) => Math.abs(across(c, h)[0] - s.at) <= SNAP && covers(c, s));
++  const merges: [Box, Box][] = [];
++  const clears: { cellIdx: number; side: 'top' | 'bottom' | 'left' | 'right' }[] = [];
++  const used = new Set<number>();
++  for (const a of before) {
++    const [a0, a1] = span(a, h);
++    const b = after.find((x) => Math.abs(span(x, h)[0] - a0) <= SNAP && Math.abs(span(x, h)[1] - a1) <= SNAP);
++    if (b) { merges.push([a, b]); used.add(a.cellIdx); used.add(b.cellIdx); }
++  }
++  for (const a of before) if (!used.has(a.cellIdx)) clears.push({ cellIdx: a.cellIdx, side: h ? 'bottom' : 'right' });
++  for (const b of after) if (!used.has(b.cellIdx)) clears.push({ cellIdx: b.cellIdx, side: h ? 'top' : 'left' });
++  return { merges, clears };
++}
++
++// ── 문서에 적용 (doc = WasmBridge) ──
++
++/** 그 쪽에 놓인 표 셀 상자 */
++export function boxes(doc: any, t: TableLoc, page: number): Box[] {
++  const list = doc.getTableCellBboxesAtPage ? doc.getTableCellBboxesAtPage(t.sec, t.ppi, t.ci, page) : doc.getTableCellBboxes(t.sec, t.ppi, t.ci, page);
++  return (list as any[]).filter((c) => c.pageIndex === undefined || c.pageIndex === page);
++}
++
++/** 셀 상자들을 감싸는 사각형이 점을 (여유 SNAP 포함) 담는가 (순수 함수) */
++export function boxesContain(cells: Box[], p: Pt): boolean {
++  if (cells.length === 0) return false;
++  const x0 = Math.min(...cells.map((c) => c.x)), y0 = Math.min(...cells.map((c) => c.y));
++  const x1 = Math.max(...cells.map((c) => c.x + c.w)), y1 = Math.max(...cells.map((c) => c.y + c.h));
++  return p.x >= x0 - SNAP && p.x <= x1 + SNAP && p.y >= y0 - SNAP && p.y <= y1 + SNAP;
++}
++
++/** 그은 선으로 셀을 나눈다. 나눈 셀이 없으면 false */
++export function drawLine(doc: any, t: TableLoc, page: number, s: Stroke): boolean {
++  const plan = planSplit(boxes(doc, t, page), s);
++  if (plan.length === 0) return false;
++  // 뒤 셀부터 나누면 앞 셀 번호가 바뀌지 않는다
++  const targets = plan
++    .map((p) => ({ ...p, info: doc.getCellInfo(t.sec, t.ppi, t.ci, p.cellIdx), props: doc.getCellProperties(t.sec, t.ppi, t.ci, p.cellIdx) }))
++    .sort((a, b) => b.cellIdx - a.cellIdx);
++  for (const p of targets) {
++    const nRows = s.horizontal ? 2 : 1, mCols = s.horizontal ? 1 : 2;
++    doc.splitTableCellInto(t.sec, t.ppi, t.ci, p.info.row, p.info.col, nRows, mCols, false, false);
++  }
++  // 나뉜 자리 크기를 그은 위치에 맞춘다
++  for (const p of targets) {
++    const total = s.horizontal ? p.props.height : p.props.width;
++    const first = Math.max(1, Math.round(total * p.ratio));
++    const dims = doc.getTableDimensions(t.sec, t.ppi, t.ci);
++    for (let i = 0; i < dims.cellCount; i++) {
++      const c = doc.getCellInfo(t.sec, t.ppi, t.ci, i);
++      const isFirst = s.horizontal ? c.row === p.info.row && c.col === p.info.col : c.col === p.info.col && c.row === p.info.row;
++      if (isFirst) doc.setCellProperties(t.sec, t.ppi, t.ci, i, s.horizontal ? { height: first } : { width: first });
++    }
++  }
++  return true;
++}
++
++/** 지우개로 그은 선을 지운다(합치기 또는 투명 선). 바뀐 것이 없으면 false */
++export function eraseLine(doc: any, t: TableLoc, page: number, s: Stroke): boolean {
++  const { merges, clears } = planErase(boxes(doc, t, page), s);
++  if (merges.length === 0 && clears.length === 0) return false;
++  for (const c of clears) {
++    const key = { top: 'borderTop', bottom: 'borderBottom', left: 'borderLeft', right: 'borderRight' }[c.side];
++    doc.setCellProperties(t.sec, t.ppi, t.ci, c.cellIdx, { [key]: { type: 0, width: 1, color: '#000000' } });
++  }
++  // 합치기는 격자 줄·칸으로 (뒤쪽부터 — 앞쪽 셀 번호 유지)
++  const rects = merges.map(([a, b]) => ({
++    r1: Math.min(a.row, b.row), c1: Math.min(a.col, b.col),
++    r2: Math.max(a.row + a.rowSpan, b.row + b.rowSpan) - 1, c2: Math.max(a.col + a.colSpan, b.col + b.colSpan) - 1,
++  })).sort((x, y) => y.r1 - x.r1 || y.c1 - x.c1);
++  for (const r of rects) doc.mergeTableCells(t.sec, t.ppi, t.ci, r.r1, r.c1, r.r2, r.c2);
++  return true;
++}
++
++/** 빈 곳에 그린 사각형 → 그 크기의 1×1 표 (위치: 끌기 시작점의 글 위치) */
++export function drawNewTable(doc: any, sec: number, para: number, offset: number, a: Pt, b: Pt): { ppi: number; ci: number } | null {
++  const w = Math.abs(b.x - a.x), h = Math.abs(b.y - a.y);
++  if (w < 10 || h < 6) return null;
++  const made = doc.createTable(sec, para, offset, 1, 1);
++  if (!made?.ok) return null;
++  doc.setCellProperties(sec, made.paraIdx, made.controlIdx, 0, { width: Math.round(w * PX_TO_HWP), height: Math.round(h * PX_TO_HWP) });
++  return { ppi: made.paraIdx, ci: made.controlIdx };
++}
+diff --git a/rhwp-studio/src/engine/table-tools.ts b/rhwp-studio/src/engine/table-tools.ts
+index 4c961545b..7571391b1 100644
+--- a/rhwp-studio/src/engine/table-tools.ts
++++ b/rhwp-studio/src/engine/table-tools.ts
+@@ -41,7 +41,7 @@ export function selectedBlockRect(ih: any): BlockRect | null {
+ }
+ 
+ /** 한 번의 되돌리기로 묶어 문서를 바꾼다 */
+-function run(ih: any, operationType: string, actionId: string, fn: (wasm: any) => void): void {
++export function run(ih: any, operationType: string, actionId: string, fn: (wasm: any) => void): void {
+   const selection = ih.cursor.captureCellSelection?.() ?? null;
+   ih.executeOperation({
+     kind: 'snapshot',
+diff --git a/rhwp-studio/src/ui/table-draw-mode.ts b/rhwp-studio/src/ui/table-draw-mode.ts
+new file mode 100644
+index 000000000..e18ff0f58
+--- /dev/null
++++ b/rhwp-studio/src/ui/table-draw-mode.ts
+@@ -0,0 +1,112 @@
++/**
++ * OpenHWP: 표 그리기·표 지우개 모드 (한컴 [표 그리기]·[표 지우개]).
++ * 문서 위에 투명 판을 덮어 끌기를 받고, 놓으면 engine/table-draw 로 표를 고친다.
++ * Esc 또는 표 밖을 누르면(끌지 않고) 모드가 끝난다.
++ */
++import { listTables, type TableLoc } from '@/engine/table-ref';
++import { boxes, boxesContain, strokeOf, drawLine, eraseLine, drawNewTable, type Pt } from '@/engine/table-draw';
++import { run } from '@/engine/table-tools';
++
++export type DrawMode = 'draw' | 'erase';
++type PagePt = Pt & { page: number };
++
++let active: { mode: DrawMode; stop: () => void } | null = null;
++
++export const tableDrawMode = (): DrawMode | null => active?.mode ?? null;
++export function stopTableDraw(): void { active?.stop(); }
++
++/** 같은 모드를 다시 부르면 끈다 */
++export function toggleTableDraw(ih: any, mode: DrawMode): void {
++  const was = active?.mode;
++  stopTableDraw();
++  if (was !== mode) startTableDraw(ih, mode);
++}
++
++function startTableDraw(ih: any, mode: DrawMode): void {
++  const sc = ih.container?.querySelector('#scroll-content') as HTMLElement | null;
++  if (!sc) return;
++  const pane = document.createElement('div');
++  pane.className = 'table-draw-pane';
++  pane.dataset.mode = mode;
++  pane.style.cssText = `position:absolute;left:0;top:0;width:${sc.scrollWidth}px;height:${sc.scrollHeight}px;z-index:50;cursor:crosshair;`;
++  const ghost = document.createElement('div');
++  ghost.className = 'table-draw-ghost';
++  ghost.style.cssText = 'position:absolute;pointer-events:none;display:none;border:1px dashed ' + (mode === 'draw' ? '#2563eb' : '#dc2626');
++  pane.appendChild(ghost);
++  sc.appendChild(pane);
++
++  const toPage = (e: MouseEvent): PagePt & { cx: number; cy: number } => {
++    const r = sc.getBoundingClientRect();
++    const cx = e.clientX - r.left, cy = e.clientY - r.top;
++    const zoom = ih.viewportManager.getZoom();
++    const vs = ih.virtualScroll;
++    const page = vs.getPageAtPoint(cx, cy);
++    return { page, cx, cy, x: (cx - vs.getPageLeftResolved(page, sc.clientWidth)) / zoom, y: (cy - vs.getPageOffset(page)) / zoom };
++  };
++  let start: ReturnType<typeof toPage> | null = null;
++
++  const showGhost = (a: { cx: number; cy: number }, b: { cx: number; cy: number }, line: boolean) => {
++    const h = Math.abs(b.cx - a.cx) >= Math.abs(b.cy - a.cy);
++    const x = Math.min(a.cx, b.cx), y = Math.min(a.cy, b.cy);
++    const w = line && !h ? 0 : Math.abs(b.cx - a.cx), hh = line && h ? 0 : Math.abs(b.cy - a.cy);
++    Object.assign(ghost.style, { display: 'block', left: `${line && !h ? a.cx : x}px`, top: `${line && h ? a.cy : y}px`, width: `${w}px`, height: `${hh}px` });
++  };
++
++  const onDown = (e: MouseEvent) => {
++    if (e.button !== 0) return;
++    e.preventDefault(); e.stopPropagation();
++    start = toPage(e);
++  };
++  const onMove = (e: MouseEvent) => {
++    if (!start) return;
++    const p = toPage(e);
++    showGhost(start, p, !!tableAt(ih.wasm, start));
++  };
++  const onUp = (e: MouseEvent) => {
++    if (!start) return;
++    e.preventDefault(); e.stopPropagation();
++    const a = start; start = null; ghost.style.display = 'none';
++    const b = toPage(e);
++    const moved = Math.hypot(b.cx - a.cx, b.cy - a.cy) >= 3;
++    const t = tableAt(ih.wasm, a);
++    if (!moved) { if (!t) stop(); return; }
++    applyStroke(ih, mode, t, a, b);
++  };
++  const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); stop(); } };
++
++  pane.addEventListener('mousedown', onDown);
++  window.addEventListener('mousemove', onMove);
++  window.addEventListener('mouseup', onUp, true);
++  window.addEventListener('keydown', onKey, true);
++  function stop() {
++    pane.remove();
++    window.removeEventListener('mousemove', onMove);
++    window.removeEventListener('mouseup', onUp, true);
++    window.removeEventListener('keydown', onKey, true);
++    active = null;
++  }
++  active = { mode, stop };
++}
++
++/** 그 점이 들어 있는 (맨 위) 표 */
++function tableAt(doc: any, p: PagePt): TableLoc | null {
++  for (const t of listTables(doc)) {
++    try { if (boxesContain(boxes(doc, t, p.page), p)) return t; } catch { /* 이 쪽에 없는 표 */ }
++  }
++  return null;
++}
++
++function applyStroke(ih: any, mode: DrawMode, t: TableLoc | null, a: PagePt, b: PagePt): void {
++  if (t) {
++    const s = strokeOf(a, b);
++    run(ih, mode === 'draw' ? 'tableDrawLine' : 'tableEraseLine', mode === 'draw' ? 'table:draw' : 'table:eraser', (w) => {
++      if (mode === 'draw') drawLine(w, t, a.page, s); else eraseLine(w, t, a.page, s);
++    });
++    return;
++  }
++  if (mode !== 'draw' || a.page !== b.page) return;
++  // 빈 곳 사각형 → 새 표. 위치는 시작점의 글 위치
++  const hit = ih.wasm.hitTest(a.page, a.x, a.y);
++  if (!hit || hit.cellPath?.length || hit.parentParaIndex !== undefined) return;
++  run(ih, 'tableDrawNew', 'table:draw', (w) => { drawNewTable(w, hit.sectionIndex, hit.paragraphIndex, hit.charOffset, a, b); });
++}
+diff --git a/rhwp-studio/tests/table-draw.test.ts b/rhwp-studio/tests/table-draw.test.ts
+new file mode 100644
+index 000000000..1aadebd1a
+--- /dev/null
++++ b/rhwp-studio/tests/table-draw.test.ts
+@@ -0,0 +1,42 @@
++// OpenHWP: 표 그리기·지우개 판정(순수 함수) 검사
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { strokeOf, planSplit, planErase, boxesContain, type Box } from '../src/engine/table-draw.ts';
++
++// 2×2 표, 셀 100×40
++const cell = (i: number, row: number, col: number): Box => ({ cellIdx: i, row, col, rowSpan: 1, colSpan: 1, x: col * 100, y: row * 40, w: 100, h: 40 });
++const grid = [cell(0, 0, 0), cell(1, 0, 1), cell(2, 1, 0), cell(3, 1, 1)];
++
++test('획 방향', () => {
++  assert.deepEqual(strokeOf({ x: 10, y: 20 }, { x: 150, y: 25 }), { horizontal: true, at: 20, from: 10, to: 150 });
++  assert.equal(strokeOf({ x: 50, y: 0 }, { x: 52, y: 70 }).horizontal, false);
++});
++
++test('가로로 그으면 지나간 셀만 그 높이에서 나눈다', () => {
++  const plan = planSplit(grid, strokeOf({ x: 5, y: 10 }, { x: 95, y: 10 }));
++  assert.deepEqual(plan, [{ cellIdx: 0, ratio: 0.25 }]);
++  assert.equal(planSplit(grid, strokeOf({ x: 5, y: 10 }, { x: 195, y: 10 })).length, 2);
++});
++
++test('셀 가장자리 가까이·절반 못 미치는 획은 나누지 않는다', () => {
++  assert.equal(planSplit(grid, strokeOf({ x: 5, y: 1 }, { x: 95, y: 1 })).length, 0);
++  assert.equal(planSplit(grid, strokeOf({ x: 60, y: 10 }, { x: 95, y: 10 })).length, 0);
++});
++
++test('지우개: 같은 폭으로 맞닿은 셀은 합친다', () => {
++  const { merges, clears } = planErase(grid, strokeOf({ x: 5, y: 40 }, { x: 95, y: 41 }));
++  assert.deepEqual(merges.map(([a, b]) => [a.cellIdx, b.cellIdx]), [[0, 2]]);
++  assert.equal(clears.length, 0);
++});
++
++test('지우개: 맞닿은 짝이 다르면 선을 투명하게', () => {
++  const wide: Box[] = [cell(0, 0, 0), cell(1, 0, 1), { cellIdx: 2, row: 1, col: 0, rowSpan: 1, colSpan: 2, x: 0, y: 40, w: 200, h: 40 }];
++  const { merges, clears } = planErase(wide, strokeOf({ x: 5, y: 40 }, { x: 95, y: 40 }));
++  assert.equal(merges.length, 0);
++  assert.deepEqual(clears, [{ cellIdx: 0, side: 'bottom' }]);
++});
++
++test('표 범위 판정', () => {
++  assert.ok(boxesContain(grid, { x: 199, y: 79 }));
++  assert.ok(!boxesContain(grid, { x: 250, y: 10 }));
++});

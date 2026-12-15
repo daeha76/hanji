@@ -1,0 +1,1905 @@
+diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
+index 5c6a710e4..559b4f860 100644
+--- a/rhwp-studio/index.html
++++ b/rhwp-studio/index.html
+@@ -406,6 +406,14 @@
+           <div class="md-item disabled" data-cmd="table:cell-width-equal"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.cellWidthEqual.label">셀 너비를 같게</span><span class="md-shortcut">W</span></div>
+           <div class="md-item disabled" data-cmd="table:transpose-copy"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.transposeCopy.label">행/열 바꿈 복사</span></div>
+           <div class="md-item disabled" data-cmd="table:transpose-paste"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.transposePaste.label">행/열 바꿈 붙여넣기</span></div>
++          <div class="md-item disabled" data-cmd="table:flip"><span class="md-icon"></span><span class="md-label">표 뒤집기</span><span class="md-shortcut">T</span></div>
++          <div class="md-item disabled" data-cmd="table:madang"><span class="md-icon"></span><span class="md-label">표마당</span></div>
++          <div class="md-sep"></div>
++          <div class="md-item disabled" data-cmd="table:autofill"><span class="md-icon"></span><span class="md-label">표 자동 채우기</span><span class="md-shortcut">A</span></div>
++          <div class="md-item disabled" data-cmd="table:sort"><span class="md-icon"></span><span class="md-label">정렬</span></div>
++          <div class="md-item disabled" data-cmd="edit:paste-cells"><span class="md-icon"></span><span class="md-label">셀 붙이기</span></div>
++          <div class="md-item disabled" data-cmd="table:text-to-table"><span class="md-icon"></span><span class="md-label">문자열을 표로</span></div>
++          <div class="md-item disabled" data-cmd="table:table-to-text"><span class="md-icon"></span><span class="md-label">표를 문자열로</span></div>
+           <div class="md-sep"></div>
+           <div class="md-item disabled" data-cmd="table:block-formula"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.blockFormula.label">블록 계산식</span></div>
+           <div class="md-item disabled" data-cmd="table:block-sum"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.blockSum.label">블록 합계</span><span class="md-shortcut">Ctrl+Shift+S</span></div>
+diff --git a/rhwp-studio/src/command/commands/table-tools.ts b/rhwp-studio/src/command/commands/table-tools.ts
+new file mode 100644
+index 000000000..1b0810b43
+--- /dev/null
++++ b/rhwp-studio/src/command/commands/table-tools.ts
+@@ -0,0 +1,159 @@
++/**
++ * OpenHWP: 한컴 표 메뉴의 빠졌던 기능 — 자동 채우기(A)·표 뒤집기(T)·셀 붙이기·정렬·문자열↔표·표마당.
++ * 창은 table-tool-dialog 의 간단한 선택 창을 쓰고, 문서 적용은 engine/table-tools·table-text-actions 가 한다.
++ */
++import type { CommandDef, CommandServices, EditorContext } from '../types';
++import { showToast } from '@/ui/toast';
++import { askTableTool, type ToolValues } from '@/ui/table-tool-dialog';
++import { autofillBlock, flipCurrentTable, sortBlock, pasteCells, currentTable, selectedBlockRect, type CellPasteMode } from '@/engine/table-tools';
++import { convertTextToTable, convertTableToText, selectedBodyParagraphs } from '@/engine/table-text-actions';
++import { cellBlockClip, type CellBlockClip } from '@/engine/cell-block-clipboard';
++import { columnName } from '@/engine/table-ref';
++import type { FlipMode } from '@/engine/table-flip';
++import type { SortFormat, SortKey } from '@/engine/table-sort';
++import type { SplitMode, JoinMode } from '@/engine/table-text-convert';
++import { openTableMadang } from '@/ui/table-madang-dialog';
++
++const tell = (message: string) => showToast({ message });
++const inTableAny = (ctx: EditorContext) => ctx.inTable || ctx.inCellSelectionMode || ctx.inTableObjectSelection;
++
++async function flipDialog(services: CommandServices): Promise<void> {
++  const ih = services.getInputHandler();
++  if (!ih || !currentTable(ih)) { tell('표 안에서 실행해 주세요.'); return; }
++  const v = await askTableTool('표 뒤집기', [
++    { kind: 'radio', id: 'mode', label: '대칭', value: 'rows', options: [
++      { value: 'rows', label: '줄 기준 뒤집기(위아래)' },
++      { value: 'cols', label: '칸 기준 뒤집기(좌우)' },
++      { value: 'transpose', label: '줄/칸 뒤집기(대각선)' },
++    ] },
++    { kind: 'radio', id: 'rotate', label: '회전', value: 'none', options: [
++      { value: 'none', label: '안 함' },
++      { value: 'ccw90', label: '반시계 방향 90°' },
++      { value: 'r180', label: '180°' },
++      { value: 'cw90', label: '시계 방향 90°' },
++    ] },
++    { kind: 'check', id: 'padding', label: '여백 뒤집기', value: true },
++  ], 380);
++  if (!v) return;
++  const mode = (v.rotate !== 'none' ? v.rotate : v.mode) as FlipMode;
++  try {
++    if (!flipCurrentTable(ih, mode, v.padding === true)) tell('이 표는 뒤집을 수 없어요(셀 안의 표·크기 고정·개체 보호).');
++  } catch (e) {
++    tell(`표를 뒤집지 못했어요: ${e instanceof Error ? e.message : String(e)}`);
++  }
++}
++
++const FORMATS = [
++  { value: 'text', label: '글자(가나다)' }, { value: 'number', label: '숫자' },
++  { value: 'date', label: '날짜' }, { value: 'code', label: '코드' },
++];
++
++async function sortDialog(services: CommandServices): Promise<void> {
++  const ih = services.getInputHandler();
++  const b = ih ? selectedBlockRect(ih) : null;
++  if (!ih || !b || b.r2 === b.r1) { tell('정렬할 줄을 셀 블록으로 2줄 이상 잡아 주세요.'); return; }
++  const cols = [{ value: '-1', label: '(없음)' }];
++  for (let c = b.c1; c <= b.c2; c++) cols.push({ value: String(c - b.c1), label: `${columnName(c)}칸` });
++  const key = (n: number, def: string) => [
++    { kind: 'select' as const, id: `col${n}`, label: `${n}번째 기준`, options: cols, value: def },
++    { kind: 'select' as const, id: `fmt${n}`, label: '형식', options: FORMATS, value: 'text' },
++    { kind: 'check' as const, id: `desc${n}`, label: '내림차순', value: false },
++  ];
++  const v = await askTableTool('정렬', [...key(1, '0'), ...key(2, '-1'), ...key(3, '-1'),
++    { kind: 'note', id: 'note', label: '셀 블록의 줄을 정렬합니다. 제목 줄은 블록에서 빼고 잡으세요.' }], 420);
++  if (!v) return;
++  const keys: SortKey[] = [1, 2, 3]
++    .filter((n) => Number(v[`col${n}`]) >= 0)
++    .map((n) => ({ col: Number(v[`col${n}`]), format: v[`fmt${n}`] as SortFormat, descending: v[`desc${n}`] === true }));
++  if (keys.length === 0) return;
++  if (!sortBlock(ih, keys)) tell('줄마다 합친 셀 모양이 달라 정렬할 수 없어요.');
++}
++
++/** 셀 붙이기 창. ⌘V(셀 안, 셀 블록 복사본이 있을 때)와 메뉴에서 연다 */
++export async function openCellPasteDialog(ih: any, clip: CellBlockClip): Promise<void> {
++  const v = await askTableTool('셀 붙이기', [
++    { kind: 'radio', id: 'mode', label: '붙이기 방법', value: 'overwrite', options: [
++      { value: 'insert-above', label: '위쪽에 끼워 넣기' },
++      { value: 'insert-below', label: '아래쪽에 끼워 넣기' },
++      { value: 'insert-left', label: '왼쪽에 끼워 넣기' },
++      { value: 'insert-right', label: '오른쪽에 끼워 넣기' },
++      { value: 'overwrite', label: '덮어 쓰기' },
++      { value: 'contents', label: '내용만 덮어 쓰기' },
++      { value: 'nested', label: '셀 안에 표로 넣기' },
++    ] },
++  ], 360);
++  if (!v) return;
++  try {
++    if (!pasteCells(ih, clip, v.mode as CellPasteMode)) tell('셀 안에 커서를 두고 붙여 주세요.');
++  } catch (e) {
++    tell(`셀을 붙이지 못했어요: ${e instanceof Error ? e.message : String(e)}`);
++  }
++}
++
++const SPLIT_OPTIONS = [
++  { value: 'auto', label: '자동으로 넣기' }, { value: 'tab', label: '탭' }, { value: 'comma', label: '쉼표' },
++  { value: 'spaces', label: '3칸 이상의 빈칸' }, { value: 'chars', label: '기타 문자' }, { value: 'string', label: '문자열' },
++];
++
++async function textToTableDialog(services: CommandServices): Promise<void> {
++  const ih = services.getInputHandler();
++  if (!ih || !selectedBodyParagraphs(ih)) { tell('표로 바꿀 본문 글을 블록으로 잡아 주세요.'); return; }
++  const v: ToolValues | null = await askTableTool('문자열을 표로', [
++    { kind: 'radio', id: 'mode', label: '분리 방법 지정', value: 'auto', options: SPLIT_OPTIONS },
++    { kind: 'text', id: 'custom', label: '기타 문자/문자열', value: '' },
++    { kind: 'check', id: 'keep', label: '구분자 유지', value: false },
++  ], 400);
++  if (!v) return;
++  if (!convertTextToTable(ih, v.mode as SplitMode, String(v.custom), v.keep === true)) tell('표로 바꾸지 못했어요.');
++}
++
++async function tableToTextDialog(services: CommandServices): Promise<void> {
++  const ih = services.getInputHandler();
++  if (!ih || !currentTable(ih)) { tell('표 안에 커서를 두고 실행해 주세요.'); return; }
++  const v = await askTableTool('표를 문자열로', [
++    { kind: 'radio', id: 'mode', label: '분리 방법 지정', value: 'tab', options: [
++      { value: 'tab', label: '탭' }, { value: 'comma', label: '쉼표' }, { value: 'space', label: '빈칸' }, { value: 'custom', label: '기타 문자열' },
++    ] },
++    { kind: 'text', id: 'custom', label: '기타 문자열', value: '' },
++  ], 360);
++  if (!v) return;
++  if (!convertTableToText(ih, v.mode as JoinMode, String(v.custom))) tell('표 전체 셀 블록 상태에서는 바꿀 수 없어요. 블록을 풀고 다시 해 주세요.');
++}
++
++export const tableToolCommands: CommandDef[] = [
++  {
++    id: 'table:autofill',
++    label: '표 자동 채우기',
++    shortcutLabel: 'A',
++    canExecute: (ctx) => ctx.inCellSelectionMode,
++    execute(services) {
++      const ih = services.getInputHandler();
++      if (ih && !autofillBlock(ih)) tell('블록의 첫 셀에 내용을 넣고 다시 해 주세요.');
++    },
++  },
++  { id: 'table:flip', label: '표 뒤집기', shortcutLabel: 'T', canExecute: inTableAny, execute(s) { void flipDialog(s); } },
++  { id: 'table:sort', label: '정렬', canExecute: (ctx) => ctx.inCellSelectionMode, execute(s) { void sortDialog(s); } },
++  {
++    id: 'edit:paste-cells',
++    label: '셀 붙이기',
++    canExecute: (ctx) => ctx.inTable,
++    execute(services) {
++      const ih = services.getInputHandler();
++      const clip = cellBlockClip(null);
++      if (!ih || !clip) { tell('먼저 셀 블록(F5)을 복사해 주세요.'); return; }
++      void openCellPasteDialog(ih, clip);
++    },
++  },
++  { id: 'table:text-to-table', label: '문자열을 표로', canExecute: (ctx) => ctx.hasSelection && !ctx.inTable, execute(s) { void textToTableDialog(s); } },
++  { id: 'table:table-to-text', label: '표를 문자열로', canExecute: (ctx) => (ctx.inTable || ctx.inTableObjectSelection) && !ctx.inCellSelectionMode, execute(s) { void tableToTextDialog(s); } },
++  {
++    id: 'table:madang',
++    label: '표마당',
++    canExecute: (ctx) => (ctx.inTable || ctx.inTableObjectSelection) && !ctx.inCellSelectionMode,
++    execute(services) {
++      const ih = services.getInputHandler();
++      if (!ih || !currentTable(ih)) { tell('표 안에 커서를 두고 실행해 주세요.'); return; }
++      void openTableMadang(ih);
++    },
++  },
++];
+diff --git a/rhwp-studio/src/engine/cell-block-clipboard.ts b/rhwp-studio/src/engine/cell-block-clipboard.ts
+index 8109d50bc..2d9d0b09c 100644
+--- a/rhwp-studio/src/engine/cell-block-clipboard.ts
++++ b/rhwp-studio/src/engine/cell-block-clipboard.ts
+@@ -12,8 +12,10 @@
+  * - 중첩 표(셀 안의 표)는 아직 지원하지 않는다.
+  */
+ 
+-type Entry = { dr: number; dc: number; text: string; html: string };
+-type CellBlockClip = { rows: number; cols: number; entries: Entry[]; tsv: string };
++import { cellLook } from './table-flip.ts';
++
++type Entry = { dr: number; dc: number; text: string; html: string; rs?: number; cs?: number; props?: Record<string, unknown> };
++export type CellBlockClip = { rows: number; cols: number; entries: Entry[]; tsv: string };
+ 
+ let clip: CellBlockClip | null = null;
+ 
+@@ -67,7 +69,9 @@ export function copyCellBlock(ih: any, e?: ClipboardEvent | null): boolean {
+         html = wasm.exportSelectionInCellHtml(block.sec, block.ppi, block.ci, cellIdx, 0, 0, lastPara, lastLen) || '';
+       } catch { html = ''; }
+     }
+-    entries.push({ dr: info.row - sel.startRow, dc: info.col - sel.startCol, text, html });
++    let props: Record<string, unknown> | undefined;
++    try { props = cellLook(wasm.getCellProperties(block.sec, block.ppi, block.ci, cellIdx)); } catch { props = undefined; }
++    entries.push({ dr: info.row - sel.startRow, dc: info.col - sel.startCol, text, html, rs: info.rowSpan, cs: info.colSpan, props });
+   }
+   const rows = sel.endRow - sel.startRow + 1;
+   const cols = sel.endCol - sel.startCol + 1;
+@@ -81,6 +85,12 @@ export function copyCellBlock(ih: any, e?: ClipboardEvent | null): boolean {
+   return true;
+ }
+ 
++/** 셀 붙이기 창(table-tools)이 쓰는 복사본. 시스템 클립보드가 그새 바뀌었으면 null */
++export function cellBlockClip(systemText: string | null): CellBlockClip | null {
++  if (!clip) return null;
++  return systemText === null || systemText.replace(/\r\n/g, '\n') === clip.tsv ? clip : null;
++}
++
+ /** 붙일 셀 블록 복사본이 있고, 시스템 클립보드가 그새 바뀌지 않았나 */
+ export function canPasteCellBlock(ih: any, systemText: string | null): boolean {
+   if (!clip || !selectedBlock(ih)) return false;
+diff --git a/rhwp-studio/src/engine/hancom-table-keys.ts b/rhwp-studio/src/engine/hancom-table-keys.ts
+index fa3fd618b..5f8fdfda5 100644
+--- a/rhwp-studio/src/engine/hancom-table-keys.ts
++++ b/rhwp-studio/src/engine/hancom-table-keys.ts
+@@ -57,6 +57,8 @@ const CELL_BLOCK_LETTERS: Record<string, TableKeyAction> = {
+   KeyF: { kind: 'command', id: 'table:border-one', tab: 'background' },
+   KeyH: { kind: 'equalize', axis: 'height' },
+   KeyW: { kind: 'equalize', axis: 'width' },
++  KeyA: { kind: 'command', id: 'table:autofill' }, // [OpenHWP] 표 자동 채우기
++  KeyT: { kind: 'command', id: 'table:flip' }, // [OpenHWP] 표 뒤집기
+ };
+ 
+ /** 표 개체를 고른 상태에서 글자 하나로 여는 속성 창 */
+@@ -64,6 +66,7 @@ const TABLE_OBJECT_LETTERS: Record<string, TableKeyAction> = {
+   KeyP: { kind: 'command', id: 'table:cell-props' },
+   KeyL: { kind: 'command', id: 'table:cell-props', tab: 'border' },
+   KeyC: { kind: 'command', id: 'table:cell-props', tab: 'background' },
++  KeyT: { kind: 'command', id: 'table:flip' }, // [OpenHWP] 표 뒤집기
+ };
+ 
+ const Z_ORDER_KEYS: Record<string, 'front' | 'back' | 'inFrontOfText' | 'behindText'> = {
+diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
+index 08864ffb4..7d4aabd0a 100755
+--- a/rhwp-studio/src/engine/input-handler-keyboard.ts
++++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
+@@ -2,7 +2,8 @@ import { isBodyControl } from './picture-hit-policy';
+ /** input-handler keyboard methods — extracted from InputHandler class */
+ /* eslint-disable @typescript-eslint/no-explicit-any */
+ 
+-import { copyCellBlock, canPasteCellBlock, pasteCellBlock } from './cell-block-clipboard.ts';
++import { copyCellBlock, canPasteCellBlock, pasteCellBlock, cellBlockClip } from './cell-block-clipboard.ts';
++import { openCellPasteDialog } from '../command/commands/table-tools.ts';
+ import { InsertTextCommand, InsertLineBreakCommand, InsertTabCommand, SplitParagraphCommand, SplitParagraphInCellCommand, InsertTextInHeaderFooterCommand, SplitParagraphInHeaderFooterCommand, SplitParagraphInFootnoteCommand, DeleteTextInFootnoteCommand, MergeParagraphInFootnoteCommand, cellParaIndexOf } from './command';
+ import { matchShortcut, defaultShortcuts as baseShortcuts } from '@/command/shortcut-map';
+ import { chordMapN, chordMapQ, desktopChordMapK, desktopChordMapM, desktopTableCtrlKeys, isNativeDesktopHost, resolveShortcuts } from '@/command/desktop-shortcuts';
+@@ -2209,6 +2210,11 @@ export function onPaste(this: any, e: ClipboardEvent): void {
+   e.preventDefault();
+   // [OpenHWP] 셀 블록에 셀 블록 복사본 붙이기 — 셀마다 채운다(표 구조는 그대로)
+   if (canPasteCellBlock(this, e.clipboardData ? e.clipboardData.getData('text/plain') : null) && pasteCellBlock(this)) return;
++  // [OpenHWP] 셀 안(블록 아님)에서 셀 블록 복사본을 붙이면 한컴처럼 [셀 붙이기] 창을 띄운다
++  if (!this.cursor.isInCellSelectionMode?.() && this.cursor.isInCell?.() && !this.cursor.hasSelection()) {
++    const clip = cellBlockClip(e.clipboardData ? e.clipboardData.getData('text/plain') : null);
++    if (clip && !(this.cursor.getPosition().cellPath?.length > 1)) { void openCellPasteDialog(this, clip); return; }
++  }
+   if (this.cursor.hasSelection() && this.canDeleteSelectionInFormMode?.() === false) return;
+   if (this.isFormMode?.()) return;
+ 
+diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
+index 35b730007..42e4210a5 100644
+--- a/rhwp-studio/src/engine/input-handler.ts
++++ b/rhwp-studio/src/engine/input-handler.ts
+@@ -2077,6 +2077,9 @@ export class InputHandler {
+       { type: 'command', commandId: 'table:cell-split' },
+       { type: 'command', commandId: 'table:transpose-copy' },
+       { type: 'command', commandId: 'table:transpose-paste' },
++      { type: 'command', commandId: 'table:flip', label: '표 뒤집기(T)...' },
++      { type: 'command', commandId: 'table:madang', label: '표마당...' },
++      { type: 'command', commandId: 'edit:paste-cells', label: '셀 붙이기...' },
+       { type: 'separator' },
+       { type: 'command', commandId: 'table:border-each', label: '셀 테두리/배경 - 각 셀마다 적용(E)...' },
+       { type: 'command', commandId: 'table:border-one', label: '셀 테두리/배경 - 하나의 셀처럼 적용(Z)...' },
+diff --git a/rhwp-studio/src/engine/table-autofill.ts b/rhwp-studio/src/engine/table-autofill.ts
+new file mode 100644
+index 000000000..f7dfd3833
+--- /dev/null
++++ b/rhwp-studio/src/engine/table-autofill.ts
+@@ -0,0 +1,162 @@
++/**
++ * OpenHWP: 표 자동 채우기 (한컴 [입력-채우기-표 자동 채우기], 셀 블록에서 A).
++ *
++ * 한컴 도움말 규칙
++ * - 채우는 방향: 칸 수가 줄 수보다 적으면 위→아래(줄로), 아니면 왼쪽→오른쪽(칸으로). 같으면 칸으로.
++ * - 한 줄(칸)의 앞쪽 셀들(첫 빈 셀 전까지)에서 규칙을 찾아 나머지 셀을 덮어쓴다.
++ *   다음 줄(칸)의 첫 셀이 비어 있으면 앞 줄의 규칙을 이어 간다.
++ * - 규칙: ① 자동 채우기 목록(요일·월·천간·지지 등)의 순서 ② 숫자 증가(앞뒤 글자는 그대로, "제1호"→"제2호")
++ *   ③ 숫자 하나뿐이면 같은 값 반복 ④ 규칙이 없으면 입력한 글을 되풀이.
++ * - 블록 첫 셀이 비어 있으면 하지 않는다.
++ * 이 파일의 계산은 순수 함수다. 문서에 쓰는 일은 table-tools.ts 가 맡는다.
++ */
++
++const split = (s: string) => s.split(',');
++
++/** 한컴 기본 자동 채우기 목록(autofill.dat 기준, 원문 오탈자는 바로잡음). 끝에서 처음으로 돈다 */
++export const AUTOFILL_LISTS: string[][] = [
++  split('월요일,화요일,수요일,목요일,금요일,토요일,일요일'),
++  split('월,화,수,목,금,토,일'),
++  split('月,火,水,木,金,土,日'),
++  split('monday,tuesday,wednesday,thursday,friday,saturday,sunday'),
++  split('mon,tue,wed,thu,fri,sat,sun'),
++  split('일월,이월,삼월,사월,오월,유월,칠월,팔월,구월,시월,십일월,십이월'),
++  split('january,february,march,april,may,june,july,august,september,october,november,december'),
++  split('jan,feb,mar,apr,may,jun,jul,aug,sep,oct,nov,dec'),
++  split('갑,을,병,정,무,기,경,신,임,계'),
++  split('甲,乙,丙,丁,戊,己,庚,辛,壬,癸'),
++  split('자,축,인,묘,진,사,오,미,신,유,술,해'),
++  split('子,丑,寅,卯,辰,巳,午,未,申,酉,戌,亥'),
++  sexagenary('갑,을,병,정,무,기,경,신,임,계', '자,축,인,묘,진,사,오,미,신,유,술,해'),
++  sexagenary('甲,乙,丙,丁,戊,己,庚,辛,壬,癸', '子,丑,寅,卯,辰,巳,午,未,申,酉,戌,亥'),
++  split('기역,니은,디귿,리을,미음,비읍,시옷,이응,지읒,치읓,키읔,티읕,피읖,히읗'),
++  split('ㄱ,ㄴ,ㄷ,ㄹ,ㅁ,ㅂ,ㅅ,ㅇ,ㅈ,ㅊ,ㅋ,ㅌ,ㅍ,ㅎ'),
++  split('가,나,다,라,마,바,사,아,자,차,카,타,파,하'),
++  split('abcdefghijklmnopqrstuvwxyz'.split('').join(',')),
++  split('입춘,우수,경칩,춘분,청명,곡우,입하,소만,망종,하지,소서,대서,입추,처서,백로,추분,한로,상강,입동,소설,대설,동지,소한,대한'),
++  split('立春,雨水,驚蟄,春分,淸明,穀雨,立夏,小滿,芒種,夏至,小暑,大暑,立秋,處暑,白露,秋分,寒露,霜降,立冬,小雪,大雪,冬至,小寒,大寒'),
++  split('first,second,third,fourth,fifth,sixth,seventh,eighth,ninth,tenth'),
++  split('하나,둘,셋,넷,다섯,여섯,일곱,여덟,아홉,열,열하나,열둘,열셋,열넷,열다섯,열여섯,열일곱,열여덟,열아홉,스물'),
++  split('첫째,둘째,셋째,넷째,다섯째,여섯째,일곱째,여덟째,아홉째,열째,열한째,열두째,열셋째,열넷째,열다섯째,열여섯째,열일곱째,열여덟째,열아홉째,스무째'),
++  split('태조,정종,태종,세종,문종,단종,세조,예종,성종,연산군,중종,인종,명종,선조,광해군,인조,효종,현종,숙종,경종,영조,정조,순조,헌종,철종,고종,순종'),
++];
++
++function sexagenary(stems: string, branches: string): string[] {
++  const s = split(stems), b = split(branches);
++  return Array.from({ length: 60 }, (_, i) => s[i % 10] + b[i % 12]);
++}
++
++/** 다음 값을 하나씩 내는 규칙 */
++export type FillRule = (k: number) => string; // k: 씨앗 다음부터 0,1,2…
++
++type Case = 'lower' | 'upper' | 'title' | 'asis';
++function caseOf(s: string): Case {
++  if (!/[a-z]/i.test(s)) return 'asis';
++  if (s === s.toUpperCase()) return 'upper';
++  if (s === s.toLowerCase()) return 'lower';
++  return s[0] === s[0].toUpperCase() && s.slice(1) === s.slice(1).toLowerCase() ? 'title' : 'asis';
++}
++function applyCase(s: string, c: Case): string {
++  if (c === 'upper') return s.toUpperCase();
++  if (c === 'title') return s[0].toUpperCase() + s.slice(1);
++  return s;
++}
++
++/** 씨앗이 모두 한 목록의 일정 간격 항목이면 그 순서를 잇는다 */
++function listRule(seeds: string[]): FillRule | null {
++  for (const list of AUTOFILL_LISTS) {
++    const pos = seeds.map((s) => list.indexOf(s.toLowerCase()));
++    if (pos.some((p) => p < 0)) continue;
++    const n = list.length;
++    const step = seeds.length > 1 ? (pos[1] - pos[0] + n) % n : 1;
++    if (step === 0) continue;
++    if (!pos.every((p, i) => i === 0 || (p - pos[i - 1] + n) % n === step)) continue;
++    const c = caseOf(seeds[seeds.length - 1]);
++    const last = pos[pos.length - 1];
++    return (k) => applyCase(list[(last + step * (k + 1)) % n], c);
++  }
++  return null;
++}
++
++const NUM_RE = /^(.*?)(-?\d+(?:\.\d+)?)(\D*)$/s;
++
++/** 씨앗이 "앞글자+숫자+뒷글자"이고 앞뒤 글자가 같으며 숫자 간격이 일정하면 숫자만 늘린다 */
++function numberRule(seeds: string[]): FillRule | null {
++  const parts = seeds.map((s) => NUM_RE.exec(s));
++  if (parts.some((p) => !p)) return null;
++  const pre = parts[0]![1], post = parts[0]![3];
++  if (!parts.every((p) => p![1] === pre && p![3] === post)) return null;
++  const nums = parts.map((p) => Number(p![2]));
++  const decimals = Math.max(...parts.map((p) => (p![2].split('.')[1] ?? '').length));
++  const width = parts[0]![2].replace('-', '').split('.')[0].length;
++  const zeroPad = /^-?0\d/.test(parts[0]![2]);
++  const step = nums.length > 1 ? nums[1] - nums[0] : 0; // 숫자 하나면 같은 값 반복
++  const eps = 1e-9;
++  if (!nums.every((v, i) => i === 0 || Math.abs(v - nums[i - 1] - step) < eps)) return null;
++  const last = nums[nums.length - 1];
++  return (k) => {
++    const v = last + step * (k + 1);
++    let s = decimals ? v.toFixed(decimals) : String(Math.round(v));
++    if (zeroPad && !decimals) s = (v < 0 ? '-' : '') + String(Math.abs(Math.round(v))).padStart(width, '0');
++    return pre + s + post;
++  };
++}
++
++/** 씨앗에서 규칙을 찾는다(목록 → 숫자 → 되풀이) */
++export function findRule(seeds: string[]): FillRule {
++  return listRule(seeds) ?? numberRule(seeds) ?? ((k) => seeds[(seeds.length + k) % seeds.length]);
++}
++
++/** 채우는 방향: true 면 위→아래(칸마다), false 면 왼쪽→오른쪽(줄마다) */
++export function fillDown(rows: number, cols: number): boolean {
++  return rows > cols;
++}
++
++/**
++ * 블록 글(줄마다 배열, null 은 합친 셀에 가려진 자리)을 채운 결과.
++ * 바뀌지 않은 자리는 그대로, 채울 자리는 새 글. 첫 셀이 비면 null(하지 않음).
++ * seedOf: 채운 자리마다 어떤 씨앗 자리를 되풀이했는지(서식 복사용, 되풀이 규칙일 때만)
++ */
++export function autofill(block: (string | null)[][]): { texts: (string | null)[][]; repeatOf: Map<string, string> } | null {
++  const rows = block.length, cols = block[0]?.length ?? 0;
++  if (!rows || !cols || !block[0][0]) return null;
++  const down = fillDown(rows, cols);
++  const lines: [number, number][][] = [];
++  for (let a = 0; a < (down ? cols : rows); a++) {
++    const line: [number, number][] = [];
++    for (let b = 0; b < (down ? rows : cols); b++) {
++      const [r, c] = down ? [b, a] : [a, b];
++      if (block[r][c] !== null) line.push([r, c]);
++    }
++    lines.push(line);
++  }
++  const out = block.map((row) => row.slice());
++  const repeatOf = new Map<string, string>();
++  let rule: FillRule | null = null;
++  let seedsAt: [number, number][] = [];
++  let isRepeat = false;
++  let k = 0;
++  for (const line of lines) {
++    if (line.length === 0) continue;
++    let start = 0;
++    const first = line[0];
++    if (block[first[0]][first[1]]) {
++      while (start < line.length && block[line[start][0]][line[start][1]]) start++;
++      seedsAt = line.slice(0, start);
++      const seeds = seedsAt.map(([r, c]) => block[r][c] as string);
++      rule = listRule(seeds) ?? numberRule(seeds);
++      isRepeat = rule === null;
++      if (!rule) rule = (j) => seeds[(seeds.length + j) % seeds.length];
++      k = 0;
++    }
++    for (let i = start; i < line.length; i++, k++) {
++      const [r, c] = line[i];
++      out[r][c] = rule!(k);
++      if (isRepeat) {
++        const [sr, sc] = seedsAt[(seedsAt.length + k) % seedsAt.length];
++        repeatOf.set(`${r}:${c}`, `${sr}:${sc}`);
++      }
++    }
++  }
++  return { texts: out, repeatOf };
++}
+diff --git a/rhwp-studio/src/engine/table-cell-content.ts b/rhwp-studio/src/engine/table-cell-content.ts
+new file mode 100644
+index 000000000..637c5a493
+--- /dev/null
++++ b/rhwp-studio/src/engine/table-cell-content.ts
+@@ -0,0 +1,40 @@
++/**
++ * OpenHWP: 셀 내용을 서식째 떠서 다른 셀에 옮겨 담는다.
++ * 표 뒤집기·정렬·셀 붙이기처럼 "셀 내용 자리를 바꾸는" 기능이 함께 쓴다.
++ * 글(줄바꿈 포함)과 서식 HTML 을 함께 떠 두고, 담을 때는 HTML 을 먼저 시도하고 안 되면 글만 넣는다.
++ * 되돌리기 묶음(executeOperation snapshot)은 부르는 쪽이 맡는다.
++ */
++import { readCellText, writeCellText, type TableLoc } from './table-ref.ts';
++
++export type CellContent = { text: string; html: string };
++
++export const EMPTY_CONTENT: CellContent = { text: '', html: '' };
++
++/** 셀 하나의 내용을 서식째 뜬다 */
++export function captureCell(doc: any, loc: TableLoc, cellIdx: number): CellContent {
++  const text = readCellText(doc, loc, cellIdx);
++  if (!text) return { text: '', html: '' };
++  const n = doc.getCellParagraphCount(loc.sec, loc.ppi, loc.ci, cellIdx);
++  const last = Math.max(0, n - 1);
++  const len = doc.getCellParagraphLength(loc.sec, loc.ppi, loc.ci, cellIdx, last);
++  let html = '';
++  try { html = doc.exportSelectionInCellHtml(loc.sec, loc.ppi, loc.ci, cellIdx, 0, 0, last, len) || ''; } catch { html = ''; }
++  return { text, html };
++}
++
++/** 셀 내용을 통째로 바꾼다(비우고 담기) */
++export function placeCell(doc: any, loc: TableLoc, cellIdx: number, content: CellContent): void {
++  writeCellText(doc, loc, cellIdx, '');
++  if (!content.text) return;
++  if (content.html) {
++    try {
++      const r = JSON.parse(doc.pasteHtmlInCell(loc.sec, loc.ppi, loc.ci, cellIdx, 0, 0, content.html));
++      if (r.ok === true) {
++        // 붙여 넣기는 끝에 빈 문단을 남길 수 있다 — 글이 원본과 같으면 그대로 둔다
++        if (readCellText(doc, loc, cellIdx) === content.text) return;
++        writeCellText(doc, loc, cellIdx, '');
++      }
++    } catch { /* 글만 넣는다 */ }
++  }
++  writeCellText(doc, loc, cellIdx, content.text);
++}
+diff --git a/rhwp-studio/src/engine/table-flip.ts b/rhwp-studio/src/engine/table-flip.ts
+new file mode 100644
+index 000000000..2617b2f4a
+--- /dev/null
++++ b/rhwp-studio/src/engine/table-flip.ts
+@@ -0,0 +1,132 @@
++/**
++ * OpenHWP: 표 뒤집기 (한컴 [표-표 뒤집기], 표·셀에서 T).
++ *
++ * - 줄 기준(위아래 반전)·칸 기준(좌우 반전)·줄/칸(대각선, 행열 바꾸기)
++ * - 회전: 시계 90° = 줄/칸 + 칸 기준, 반시계 90° = 줄/칸 + 줄 기준, 180° = 줄 기준 + 칸 기준
++ * - 여백 뒤집기: 셀 안 여백도 함께 뒤집는다(왼↔오른, 위↔아래)
++ *
++ * 위아래·좌우 반전은 이렇게 한다(합친 셀이 대칭이 아니어도 된다):
++ *  ① 셀마다 내용·속성(테두리·배경·여백·세로 정렬)을 떠 두고 ② 합친 셀을 모두 풀어 1×1 격자로 만든 뒤
++ *  ③ 칸 너비·줄 높이를 거울 순서로 놓고 ④ 원래 합친 셀의 거울 자리를 다시 합치고 ⑤ 떠 둔 것을 거울 자리에 담는다.
++ * 줄/칸은 엔진의 transposeTableCellsInPlace 를 쓴다.
++ * doc 은 WasmBridge(값을 객체로 주고받는다). 되돌리기 묶음은 부르는 쪽(table-tools.ts)이 맡는다.
++ */
++import { captureCell, placeCell, type CellContent } from './table-cell-content.ts';
++import type { TableLoc } from './table-ref.ts';
++
++export type FlipAxis = 'rows' | 'cols';
++export type FlipMode = 'rows' | 'cols' | 'transpose' | 'cw90' | 'ccw90' | 'r180';
++
++/** 회전·대칭을 단계로 푼다 (순수 함수) */
++export function flipSteps(mode: FlipMode): ('rows' | 'cols' | 'transpose')[] {
++  switch (mode) {
++    case 'cw90': return ['transpose', 'cols'];
++    case 'ccw90': return ['transpose', 'rows'];
++    case 'r180': return ['rows', 'cols'];
++    default: return [mode];
++  }
++}
++
++export type Rect = { row: number; col: number; rowSpan: number; colSpan: number };
++
++/** 거울 자리 (순수 함수) */
++export function mirrorRect(r: Rect, axis: FlipAxis, rows: number, cols: number): Rect {
++  return axis === 'rows'
++    ? { ...r, row: rows - r.row - r.rowSpan }
++    : { ...r, col: cols - r.col - r.colSpan };
++}
++
++const J = (x: unknown) => (typeof x === 'string' ? JSON.parse(x) : x);
++
++type Saved = Rect & { content: CellContent; props: Record<string, unknown> };
++
++/** 셀 모양(테두리·배경·여백·세로 정렬) — 셀 내용을 옮길 때 함께 옮긴다. axis 를 주면 그 축으로 테두리·여백을 맞바꾼다 */
++export function cellLook(p: any, axis?: FlipAxis, flipPadding = false): Record<string, unknown> {
++  const out: Record<string, unknown> = {
++    verticalAlign: p.verticalAlign,
++    fillType: p.fillType, fillColor: p.fillColor, patternColor: p.patternColor, patternType: p.patternType,
++    paddingLeft: p.paddingLeft, paddingRight: p.paddingRight, paddingTop: p.paddingTop, paddingBottom: p.paddingBottom,
++    borderLeft: p.borderLeft, borderRight: p.borderRight, borderTop: p.borderTop, borderBottom: p.borderBottom,
++  };
++  const swap = (a: string, b: string) => { const t = out[a]; out[a] = out[b]; out[b] = t; };
++  if (!axis) return out;
++  if (axis === 'cols') {
++    swap('borderLeft', 'borderRight');
++    if (flipPadding) swap('paddingLeft', 'paddingRight');
++  } else {
++    swap('borderTop', 'borderBottom');
++    if (flipPadding) swap('paddingTop', 'paddingBottom');
++  }
++  return out;
++}
++
++function readCells(doc: any, t: TableLoc): { rows: number; cols: number; cells: (Rect & { idx: number })[] } {
++  const dims = J(doc.getTableDimensions(t.sec, t.ppi, t.ci));
++  const cells: (Rect & { idx: number })[] = [];
++  for (let i = 0; i < dims.cellCount; i++) {
++    const a = J(doc.getCellInfo(t.sec, t.ppi, t.ci, i));
++    cells.push({ idx: i, row: a.row, col: a.col, rowSpan: Math.max(1, a.rowSpan), colSpan: Math.max(1, a.colSpan) });
++  }
++  return { rows: dims.rowCount, cols: dims.colCount, cells };
++}
++
++/** 1×1 격자에서 칸 너비·줄 높이 (줄 0 / 칸 0 의 셀에서 읽는다) */
++function gridSizes(doc: any, t: TableLoc): { widths: number[]; heights: number[] } {
++  const { rows, cols, cells } = readCells(doc, t);
++  const widths = new Array(cols).fill(0), heights = new Array(rows).fill(0);
++  for (const c of cells) {
++    const p = J(doc.getCellProperties(t.sec, t.ppi, t.ci, c.idx));
++    if (c.row === 0) widths[c.col] = p.width;
++    if (c.col === 0) heights[c.row] = p.height;
++  }
++  return { widths, heights };
++}
++
++/** 한 축으로 거울 뒤집기 */
++export function mirrorTable(doc: any, t: TableLoc, axis: FlipAxis, flipPadding: boolean): void {
++  const { rows, cols, cells } = readCells(doc, t);
++  const saved: Saved[] = cells.map((c) => ({
++    ...c,
++    content: captureCell(doc, t, c.idx),
++    props: cellLook(J(doc.getCellProperties(t.sec, t.ppi, t.ci, c.idx)), axis, flipPadding),
++  }));
++  // ② 합친 셀을 모두 푼다
++  for (const c of cells) {
++    if (c.rowSpan > 1 || c.colSpan > 1) doc.splitTableCell(t.sec, t.ppi, t.ci, c.row, c.col);
++  }
++  // ③ 칸 너비·줄 높이를 거울 순서로
++  const { widths, heights } = gridSizes(doc, t);
++  for (const c of readCells(doc, t).cells) {
++    const w = axis === 'cols' ? widths[cols - 1 - c.col] : widths[c.col];
++    const h = axis === 'rows' ? heights[rows - 1 - c.row] : heights[c.row];
++    doc.setCellProperties(t.sec, t.ppi, t.ci, c.idx, { width: w, height: h });
++  }
++  // ④ 거울 자리를 다시 합친다
++  for (const s of saved) {
++    if (s.rowSpan === 1 && s.colSpan === 1) continue;
++    const m = mirrorRect(s, axis, rows, cols);
++    doc.mergeTableCells(t.sec, t.ppi, t.ci, m.row, m.col, m.row + m.rowSpan - 1, m.col + m.colSpan - 1);
++  }
++  // ⑤ 떠 둔 내용·속성을 거울 자리에
++  const now = readCells(doc, t).cells;
++  for (const s of saved) {
++    const m = mirrorRect(s, axis, rows, cols);
++    const target = now.find((c) => c.row === m.row && c.col === m.col);
++    if (!target) continue;
++    doc.setCellProperties(t.sec, t.ppi, t.ci, target.idx, s.props);
++    placeCell(doc, t, target.idx, s.content);
++  }
++}
++
++/** 표 뒤집기 한 번(여러 단계일 수 있다) */
++export function flipTable(doc: any, t: TableLoc, mode: FlipMode, flipPadding: boolean): void {
++  for (const step of flipSteps(mode)) {
++    if (step === 'transpose') {
++      const r = J(doc.transposeTableCellsInPlace(t.sec, t.ppi, t.ci));
++      if (r?.ok === false) throw new Error(r.error ?? '줄/칸 뒤집기를 할 수 없어요');
++    } else {
++      mirrorTable(doc, t, step, flipPadding);
++    }
++  }
++}
++
+diff --git a/rhwp-studio/src/engine/table-madang.ts b/rhwp-studio/src/engine/table-madang.ts
+new file mode 100644
+index 000000000..ecf9c5ccb
+--- /dev/null
++++ b/rhwp-studio/src/engine/table-madang.ts
+@@ -0,0 +1,116 @@
++/**
++ * OpenHWP: 표마당 — 미리 만든 표 서식을 한 번에 입힌다 (한컴 [표-표마당]).
++ *
++ * 한컴은 70여 종(기본 모양·색 채우기·수직/수평 무늬·줄/칸 강조·양각·음각)이 있으나 서식 자료는 공개되지 않았다.
++ * 같은 분류로 OpenHWP 자체 서식을 만들었다(한컴과 색·굵기가 똑같지는 않다).
++ * 적용할 서식: 테두리 / 글자 모양(제목 줄 굵게) / 셀 배경 / 회색조(선·배경을 같은 밝기의 회색으로)
++ * 적용 대상: 제목 줄(제목 셀 속성 줄, 없으면 첫 줄) / 마지막 줄 / 첫째 칸 / 마지막 칸
++ */
++import { readTableGrid, type TableLoc } from './table-ref.ts';
++
++export type MadangPreset = {
++  name: string;
++  category: string;
++  line: string;
++  header?: string;
++  headerText?: string;
++  /** 줄(가로)·칸(세로) 무늬 색 */
++  band?: { axis: 'row' | 'col'; color: string };
++  firstCol?: string;
++  lastRow?: string;
++  lastCol?: string;
++  /** 양각·음각: 제목 줄 아래/바깥 굵은 선 */
++  heavy?: boolean;
++  noInner?: boolean;
++};
++
++export const MADANG_PRESETS: MadangPreset[] = [
++  { name: '일반 - 기본', category: '기본 모양', line: '#000000' },
++  { name: '기본 - 제목 강조', category: '기본 모양', line: '#000000', header: '#d9d9d9', heavy: true },
++  { name: '색 채우기 - 파랑', category: '색 채우기', line: '#5b7fb5', header: '#2f5597', headerText: '#ffffff', band: { axis: 'row', color: '#dae3f3' } },
++  { name: '색 채우기 - 초록', category: '색 채우기', line: '#6aa84f', header: '#38761d', headerText: '#ffffff', band: { axis: 'row', color: '#e2efda' } },
++  { name: '색 채우기 - 주황', category: '색 채우기', line: '#e69138', header: '#c55a11', headerText: '#ffffff', band: { axis: 'row', color: '#fbe5d6' } },
++  { name: '수평 무늬 - 회색', category: '수평 무늬', line: '#a6a6a6', header: '#7f7f7f', headerText: '#ffffff', band: { axis: 'row', color: '#f2f2f2' }, noInner: true },
++  { name: '수평 무늬 - 하늘', category: '수평 무늬', line: '#9dc3e6', header: '#deebf7', band: { axis: 'row', color: '#f3f8fc' }, noInner: true },
++  { name: '수직 무늬 - 회색', category: '수직 무늬', line: '#a6a6a6', header: '#d9d9d9', band: { axis: 'col', color: '#f2f2f2' } },
++  { name: '수직 무늬 - 연두', category: '수직 무늬', line: '#a9d18e', header: '#c5e0b4', band: { axis: 'col', color: '#ebf5e5' } },
++  { name: '줄 강조 - 노랑', category: '줄 강조', line: '#7f7f7f', header: '#ffd966', lastRow: '#fff2cc' },
++  { name: '칸 강조 - 보라', category: '칸 강조', line: '#7f7f7f', header: '#b4a7d6', firstCol: '#d9d2e9', lastCol: '#d9d2e9' },
++  { name: '양각 모양', category: '양각 모양', line: '#595959', header: '#e7e6e6', firstCol: '#f2f2f2', heavy: true },
++  { name: '음각 모양', category: '음각 모양', line: '#404040', header: '#404040', headerText: '#ffffff', firstCol: '#d0cece', heavy: true },
++];
++
++export type MadangOptions = {
++  border: boolean; charShape: boolean; fill: boolean; grayscale: boolean;
++  headerRow: boolean; lastRow: boolean; firstCol: boolean; lastCol: boolean;
++};
++
++export const DEFAULT_MADANG_OPTIONS: MadangOptions = {
++  border: true, charShape: true, fill: true, grayscale: false,
++  headerRow: true, lastRow: false, firstCol: false, lastCol: false,
++};
++
++/** 같은 밝기의 회색 (순수 함수) */
++export function toGray(hex: string): string {
++  const n = parseInt(hex.slice(1), 16);
++  const y = Math.round(0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255));
++  const h = y.toString(16).padStart(2, '0');
++  return `#${h}${h}${h}`;
++}
++
++export type CellRole = { row: number; col: number; rows: number; cols: number; header: boolean };
++
++/** 셀 하나의 배경·글자색·제목 여부 (순수 함수) */
++export function cellStyle(p: MadangPreset, o: MadangOptions, c: CellRole): { fill: string | null; text: string | null; heading: boolean } {
++  const g = (x: string | undefined | null) => (x && o.grayscale ? toGray(x) : x ?? null);
++  if (o.headerRow && c.header && p.header) return { fill: g(p.header), text: g(p.headerText), heading: true };
++  if (o.headerRow && c.header) return { fill: null, text: null, heading: true };
++  if (o.lastRow && c.row === c.rows - 1 && p.lastRow) return { fill: g(p.lastRow), text: null, heading: false };
++  if (o.firstCol && c.col === 0 && p.firstCol) return { fill: g(p.firstCol), text: null, heading: false };
++  if (o.lastCol && c.col === c.cols - 1 && p.lastCol) return { fill: g(p.lastCol), text: null, heading: false };
++  if (p.band) {
++    const k = p.band.axis === 'row' ? c.row : c.col;
++    if (k % 2 === 1) return { fill: g(p.band.color), text: null, heading: false };
++  }
++  return { fill: null, text: null, heading: false };
++}
++
++const line = (color: string, width: number, none = false) => ({ type: none ? 0 : 1, width, color });
++
++/** 문서의 표에 표마당 서식을 입힌다. 되돌리기 묶음은 부르는 쪽이 맡는다 */
++export function applyMadang(doc: any, loc: TableLoc, p: MadangPreset, o: MadangOptions): void {
++  const grid = readTableGrid(doc, loc);
++  const props = grid.cells.map((c) => doc.getCellProperties(loc.sec, loc.ppi, loc.ci, c.idx));
++  let headerRows = new Set(grid.cells.filter((_, i) => props[i].isHeader).map((c) => c.row));
++  if (headerRows.size === 0) headerRows = new Set([0]); // 제목 셀이 없으면 첫 줄을 제목 줄로 본다(속성은 매기지 않음)
++  const lineColor = o.grayscale ? toGray(p.line) : p.line;
++  grid.cells.forEach((c, i) => {
++    const role = { row: c.row, col: c.col, rows: grid.rows, cols: grid.cols, header: headerRows.has(c.row) };
++    const s = cellStyle(p, o, role);
++    const set: Record<string, unknown> = {};
++    if (o.border) {
++      const top = c.row === 0, bottom = c.row + c.rowSpan >= grid.rows;
++      const left = c.col === 0, right = c.col + c.colSpan >= grid.cols;
++      const heavyUnder = p.heavy && role.header && !headerRows.has(c.row + c.rowSpan);
++      set.borderTop = line(lineColor, top && p.heavy ? 3 : 1, p.noInner && !top && !role.header);
++      set.borderBottom = line(lineColor, (bottom && p.heavy) || heavyUnder ? 3 : 1, p.noInner && !bottom && !role.header && !heavyUnder);
++      set.borderLeft = line(lineColor, left && p.heavy ? 3 : 1, !!p.noInner && !left);
++      set.borderRight = line(lineColor, right && p.heavy ? 3 : 1, !!p.noInner && !right);
++    }
++    if (o.fill) {
++      set.fillType = s.fill ? 'solid' : 'none';
++      if (s.fill) set.fillColor = s.fill;
++    }
++    if (Object.keys(set).length) doc.setCellProperties(loc.sec, loc.ppi, loc.ci, c.idx, set);
++    if (o.charShape && s.heading) styleHeading(doc, loc, c.idx, s.text);
++  });
++}
++
++function styleHeading(doc: any, loc: TableLoc, cellIdx: number, color: string | null): void {
++  const fmt = JSON.stringify(color ? { bold: true, textColor: color } : { bold: true });
++  const n = doc.getCellParagraphCount(loc.sec, loc.ppi, loc.ci, cellIdx);
++  for (let p = 0; p < n; p++) {
++    const len = doc.getCellParagraphLength(loc.sec, loc.ppi, loc.ci, cellIdx, p);
++    if (len > 0) doc.applyCharFormatInCell(loc.sec, loc.ppi, loc.ci, cellIdx, p, 0, len, fmt);
++  }
++}
+diff --git a/rhwp-studio/src/engine/table-ref.ts b/rhwp-studio/src/engine/table-ref.ts
+new file mode 100644
+index 000000000..a59f5dcfe
+--- /dev/null
++++ b/rhwp-studio/src/engine/table-ref.ts
+@@ -0,0 +1,234 @@
++/**
++ * OpenHWP: 표와 셀을 가리키는 공용 주소 체계.
++ *
++ * 비유: 건물(문서) 안 여러 방(표)에 "표1·표2" 문패를 달고, 방 안 자리(셀)는 A1·B3 처럼 부른다.
++ * 지금은 한 표 안 기능(자동 채우기·정렬·뒤집기 등)이 쓰고, 나중에 "다른 표 참조"(표2!B3,
++ * 표1!A1:C4 같은 계산식)도 이 모듈 하나로 풀도록 만들었다.
++ *
++ * 규칙
++ * - 칸 번호는 "화면에 보이는 칸" 기준(폭 0 칸은 세지 않음, table-grid-columns 와 같은 규칙).
++ *   줄 번호는 엔진 줄 번호 그대로(0부터, 표시할 때 1부터).
++ * - 표 이름은 문서 순서 번호 "표N"(1부터, 최외곽 표만). 표 번호는 표를 넣고 지우면 바뀐다 —
++ *   바뀌지 않는 이름(표 개체 이름·캡션)은 나중에 TableNamer 를 바꿔 끼워 넣는다.
++ * - 주소 문법: [표이름!]열줄[:열줄]. 표 이름을 빼면 "지금 표".
++ * - 한컴 계산식은 다른 표를 참조하는 문법이 없다(도움말 확인). 표이름! 은 OpenHWP 확장이다.
++ * - doc 은 WasmBridge(ih.wasm). JSON 문자열·객체 어느 쪽 반환도 받는다.
++ */
++import { readGridCells, visibleColumns } from './table-grid-columns.ts';
++
++/** 문서 안 표 하나의 위치(최외곽 표). 중첩 표는 cellPath 를 덧붙일 자리 */
++export type TableLoc = { sec: number; ppi: number; ci: number };
++
++/** 셀 하나: row 는 0부터, col 은 0부터 센 보이는 칸 */
++export type CellRef = { table: string | null; row: number; col: number };
++/** 직사각형 범위(양 끝 포함) */
++export type RangeRef = { table: string | null; startRow: number; startCol: number; endRow: number; endCol: number };
++
++/** 0부터 센 열 번호 → A, B, …, Z, AA … */
++export function columnName(col: number): string {
++  let n = col + 1;
++  let out = '';
++  while (n > 0) {
++    const r = (n - 1) % 26;
++    out = String.fromCharCode(65 + r) + out;
++    n = Math.floor((n - 1) / 26);
++  }
++  return out;
++}
++
++/** A → 0, Z → 25, AA → 26. 알파벳이 아니면 -1 */
++export function columnIndex(name: string): number {
++  if (!/^[A-Za-z]+$/.test(name)) return -1;
++  let n = 0;
++  for (const ch of name.toUpperCase()) n = n * 26 + (ch.charCodeAt(0) - 64);
++  return n - 1;
++}
++
++const CELL_RE = /^([A-Za-z]{1,3})([1-9][0-9]*)$/;
++
++function splitTable(s: string): { table: string | null; rest: string } {
++  const at = s.lastIndexOf('!');
++  if (at < 0) return { table: null, rest: s.trim() };
++  const table = s.slice(0, at).trim();
++  return { table: table || null, rest: s.slice(at + 1).trim() };
++}
++
++/** "B3", "표2!B3" → CellRef. 틀리면 null */
++export function parseCellRef(s: string): CellRef | null {
++  const { table, rest } = splitTable(s);
++  const m = CELL_RE.exec(rest);
++  if (!m) return null;
++  return { table, row: Number(m[2]) - 1, col: columnIndex(m[1]) };
++}
++
++/** "A1:B3", "표1!A1:B3", "B2"(한 칸) → RangeRef(시작·끝을 작은 쪽부터로 정리). 틀리면 null */
++export function parseRangeRef(s: string): RangeRef | null {
++  const { table, rest } = splitTable(s);
++  const [a, b = a, extra] = rest.split(':');
++  if (extra !== undefined) return null;
++  const p = CELL_RE.exec(a.trim());
++  const q = CELL_RE.exec(b.trim());
++  if (!p || !q) return null;
++  const r1 = Number(p[2]) - 1, c1 = columnIndex(p[1]);
++  const r2 = Number(q[2]) - 1, c2 = columnIndex(q[1]);
++  return {
++    table,
++    startRow: Math.min(r1, r2), startCol: Math.min(c1, c2),
++    endRow: Math.max(r1, r2), endCol: Math.max(c1, c2),
++  };
++}
++
++export function formatCellRef(r: CellRef): string {
++  return `${r.table ? r.table + '!' : ''}${columnName(r.col)}${r.row + 1}`;
++}
++
++export function formatRangeRef(r: RangeRef): string {
++  const a = `${columnName(r.startCol)}${r.startRow + 1}`;
++  const b = `${columnName(r.endCol)}${r.endRow + 1}`;
++  return `${r.table ? r.table + '!' : ''}${a === b ? a : `${a}:${b}`}`;
++}
++
++// ── 문서 쪽: 표 목록과 이름 ──
++
++const J = (x: unknown) => (typeof x === 'string' ? JSON.parse(x) : x);
++
++function isTable(doc: any, sec: number, ppi: number, ci: number): boolean {
++  try { doc.getTableDimensions(sec, ppi, ci); return true; } catch { return false; }
++}
++
++function controlCount(doc: any, sec: number, ppi: number): number {
++  try {
++    const v = J(doc.getControlTextPositions(sec, ppi));
++    if (Array.isArray(v)) return v.length;
++  } catch { /* 아래로 */ }
++  return 0;
++}
++
++/** 문서의 최외곽 표를 문서 순서대로 */
++export function listTables(doc: any): TableLoc[] {
++  const out: TableLoc[] = [];
++  const secs = doc.getSectionCount?.() ?? 1;
++  for (let sec = 0; sec < secs; sec++) {
++    const paras = doc.getParagraphCount(sec);
++    for (let ppi = 0; ppi < paras; ppi++) {
++      const n = controlCount(doc, sec, ppi);
++      for (let ci = 0; ci < n; ci++) if (isTable(doc, sec, ppi, ci)) out.push({ sec, ppi, ci });
++    }
++  }
++  return out;
++}
++
++/** 표 이름 짓기·찾기. 지금은 "표N" 순서 이름. 바뀌지 않는 이름이 생기면 여기만 바꾼다 */
++export type TableNamer = {
++  nameOf(doc: any, loc: TableLoc): string | null;
++  find(doc: any, name: string): TableLoc | null;
++};
++
++export const ordinalNamer: TableNamer = {
++  nameOf(doc, loc) {
++    const i = listTables(doc).findIndex((t) => t.sec === loc.sec && t.ppi === loc.ppi && t.ci === loc.ci);
++    return i < 0 ? null : `표${i + 1}`;
++  },
++  find(doc, name) {
++    const m = /^표\s*([1-9][0-9]*)$/.exec(name.trim());
++    if (!m) return null;
++    return listTables(doc)[Number(m[1]) - 1] ?? null;
++  },
++};
++
++/** 주소의 표 이름을 실제 표로. 이름이 없으면 지금 표(current) */
++export function resolveTable(doc: any, table: string | null, current: TableLoc | null, namer: TableNamer = ordinalNamer): TableLoc | null {
++  if (table === null) return current;
++  return namer.find(doc, table);
++}
++
++// ── 표 격자: 보이는 칸 기준 셀 찾기 ──
++
++/** 셀 하나를 보이는 칸 기준으로 본 모양 */
++export type GridCellInfo = { idx: number; row: number; col: number; rowSpan: number; colSpan: number };
++
++export type TableGrid = {
++  loc: TableLoc;
++  rows: number;
++  cols: number;
++  cells: GridCellInfo[];
++  /** (줄, 보이는 칸)을 덮는 셀. 없으면 undefined */
++  at(row: number, col: number): GridCellInfo | undefined;
++};
++
++/** 순수 함수: 엔진 셀 정보 + 격자→보이는 칸 함수 → TableGrid */
++export function buildGrid(
++  loc: TableLoc,
++  rowCount: number,
++  raw: readonly { idx: number; row: number; col: number; rowSpan: number; colSpan: number }[],
++  vis: (k: number) => number,
++): TableGrid {
++  const cells: GridCellInfo[] = raw.map((c) => {
++    const start = vis(c.col);
++    const end = Math.max(start + 1, vis(c.col + Math.max(1, c.colSpan)));
++    return { idx: c.idx, row: c.row, col: start, rowSpan: Math.max(1, c.rowSpan), colSpan: end - start };
++  });
++  const cols = cells.reduce((m, c) => Math.max(m, c.col + c.colSpan), 0);
++  const map = new Map<string, GridCellInfo>();
++  for (const c of cells) {
++    for (let r = c.row; r < c.row + c.rowSpan; r++) {
++      for (let k = c.col; k < c.col + c.colSpan; k++) map.set(`${r}:${k}`, c);
++    }
++  }
++  return { loc, rows: rowCount, cols, cells, at: (r, k) => map.get(`${r}:${k}`) };
++}
++
++/** 문서에서 표 격자를 읽는다 (보이는 칸 기준) */
++export function readTableGrid(doc: any, loc: TableLoc): TableGrid {
++  const dims = J(doc.getTableDimensions(loc.sec, loc.ppi, loc.ci));
++  const raw: { idx: number; row: number; col: number; rowSpan: number; colSpan: number }[] = [];
++  for (let i = 0; i < dims.cellCount; i++) {
++    const a = J(doc.getCellInfo(loc.sec, loc.ppi, loc.ci, i));
++    raw.push({ idx: i, row: a.row, col: a.col, rowSpan: a.rowSpan, colSpan: a.colSpan });
++  }
++  let vis: (k: number) => number = (k) => k;
++  try { vis = visibleColumns(readGridCells(doc.doc ?? doc, loc.sec, loc.ppi, loc.ci).cells); } catch { /* 배치 전이면 격자 그대로 */ }
++  return buildGrid(loc, dims.rowCount, raw, vis);
++}
++
++/** 셀 글(문단은 줄바꿈으로 잇는다) */
++export function readCellText(doc: any, loc: TableLoc, cellIdx: number): string {
++  const n = doc.getCellParagraphCount(loc.sec, loc.ppi, loc.ci, cellIdx);
++  const parts: string[] = [];
++  for (let p = 0; p < n; p++) {
++    const len = doc.getCellParagraphLength(loc.sec, loc.ppi, loc.ci, cellIdx, p);
++    parts.push(len ? doc.getTextInCell(loc.sec, loc.ppi, loc.ci, cellIdx, p, 0, len) : '');
++  }
++  return parts.join('\n');
++}
++
++/** 셀 글을 통째로 바꾼다(문단 모양은 첫 문단 것을 이어 쓴다). 되돌리기 묶음은 부르는 쪽이 맡는다 */
++export function writeCellText(doc: any, loc: TableLoc, cellIdx: number, text: string): void {
++  const n = doc.getCellParagraphCount(loc.sec, loc.ppi, loc.ci, cellIdx);
++  const lastPara = Math.max(0, n - 1);
++  const lastLen = doc.getCellParagraphLength(loc.sec, loc.ppi, loc.ci, cellIdx, lastPara);
++  if (lastPara > 0 || lastLen > 0) doc.deleteRangeInCell(loc.sec, loc.ppi, loc.ci, cellIdx, 0, 0, lastPara, lastLen);
++  const lines = text.split('\n');
++  lines.forEach((line, k) => {
++    if (k > 0) doc.splitParagraphInCell(loc.sec, loc.ppi, loc.ci, cellIdx, k - 1, doc.getCellParagraphLength(loc.sec, loc.ppi, loc.ci, cellIdx, k - 1));
++    if (line) doc.insertTextInCell(loc.sec, loc.ppi, loc.ci, cellIdx, k, 0, line);
++  });
++}
++
++/** 주소(다른 표 포함) → 셀 글. 범위면 줄마다 배열 */
++export function readRange(doc: any, ref: RangeRef, current: TableLoc | null, namer: TableNamer = ordinalNamer): string[][] | null {
++  const loc = resolveTable(doc, ref.table, current, namer);
++  if (!loc) return null;
++  const g = readTableGrid(doc, loc);
++  const out: string[][] = [];
++  for (let r = ref.startRow; r <= ref.endRow; r++) {
++    const row: string[] = [];
++    for (let c = ref.startCol; c <= ref.endCol; c++) {
++      const cell = g.at(r, c);
++      // 합친 셀은 왼쪽 위 칸만 값을 가진다(한컴·엑셀과 같음)
++      row.push(cell && cell.row === r && cell.col === c ? readCellText(doc, loc, cell.idx) : '');
++    }
++    out.push(row);
++  }
++  return out;
++}
+diff --git a/rhwp-studio/src/engine/table-sort.ts b/rhwp-studio/src/engine/table-sort.ts
+new file mode 100644
+index 000000000..be2cb35de
+--- /dev/null
++++ b/rhwp-studio/src/engine/table-sort.ts
+@@ -0,0 +1,66 @@
++/**
++ * OpenHWP: 표 안 정렬 (한컴 [편집-정렬], 셀 블록 2줄 이상).
++ *
++ * 한컴 규칙: 셀 블록의 줄을 단위로 정렬한다(1줄 블록은 안 됨). 키는 3개까지, 앞 키가 같을 때만 다음 키.
++ * 형식 — 글자(가나다, 빈칸 무시), 숫자(값 크기), 날짜(yy-MM-dd·yyyy-M-d·M/d/yy·MM/dd/yyyy 등),
++ * 코드(유니코드 값, 빈칸이 맨 앞). 한컴 도움말에 없는 오름/내림은 키마다 고르게 했다(기본 오름).
++ * 이 파일은 순수 함수다.
++ */
++
++export type SortFormat = 'text' | 'number' | 'date' | 'code';
++export type SortKey = { col: number; format: SortFormat; descending: boolean };
++
++const collator = new Intl.Collator('ko', { sensitivity: 'base', numeric: false });
++
++/** 두 자리 연도를 4자리로 (1930~2029, 한컴 기본 범위) */
++function fullYear(y: number, digits: number): number {
++  if (digits > 2) return y;
++  return y < 30 ? 2000 + y : 1900 + y;
++}
++
++/** 날짜 글 → 시각 값. 못 읽으면 NaN */
++export function parseSortDate(s: string): number {
++  const t = s.trim();
++  let m = /^(\d{2}|\d{4})-(\d{1,2})-(\d{1,2})$/.exec(t);
++  if (m) return Date.UTC(fullYear(Number(m[1]), m[1].length), Number(m[2]) - 1, Number(m[3]));
++  m = /^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/.exec(t);
++  if (m) return Date.UTC(fullYear(Number(m[3]), m[3].length), Number(m[1]) - 1, Number(m[2]));
++  return NaN;
++}
++
++/** 숫자 글 → 값 (쉼표 자릿점 허용). 못 읽으면 NaN */
++export function parseSortNumber(s: string): number {
++  const m = /-?\d[\d,]*(?:\.\d+)?|-?\.\d+/.exec(s);
++  return m ? Number(m[0].replace(/,/g, '')) : NaN;
++}
++
++/** 한 키로 두 글을 견준다. 읽을 수 없는 값(빈 칸 등)은 오름차순에서 뒤로 */
++export function compareBy(format: SortFormat, a: string, b: string): number {
++  if (format === 'code') {
++    const x = a.replace(/^\s+/, ''), y = b.replace(/^\s+/, '');
++    return x < y ? -1 : x > y ? 1 : 0;
++  }
++  if (format === 'text') {
++    const x = a.replace(/\s+/g, ''), y = b.replace(/\s+/g, '');
++    if (!x || !y) return (x ? -1 : 0) + (y ? 1 : 0);
++    return collator.compare(x, y);
++  }
++  const f = format === 'number' ? parseSortNumber : parseSortDate;
++  const x = f(a), y = f(b);
++  const nx = Number.isNaN(x), ny = Number.isNaN(y);
++  if (nx || ny) return (nx ? 1 : 0) - (ny ? 1 : 0);
++  return x - y;
++}
++
++/** 줄들(칸마다 글)을 정렬한 순서(원래 줄 번호). 같은 값은 원래 순서를 지킨다 */
++export function sortOrder(rows: string[][], keys: SortKey[]): number[] {
++  const idx = rows.map((_, i) => i);
++  return idx.sort((i, j) => {
++    for (const k of keys) {
++      let c = compareBy(k.format, rows[i][k.col] ?? '', rows[j][k.col] ?? '');
++      if (k.descending) c = -c;
++      if (c !== 0) return c;
++    }
++    return i - j;
++  });
++}
+diff --git a/rhwp-studio/src/engine/table-text-actions.ts b/rhwp-studio/src/engine/table-text-actions.ts
+new file mode 100644
+index 000000000..b01891a45
+--- /dev/null
++++ b/rhwp-studio/src/engine/table-text-actions.ts
+@@ -0,0 +1,88 @@
++/**
++ * OpenHWP: 문자열을 표로 / 표를 문자열로 — 문서에 적용 (나누기 규칙은 table-text-convert).
++ * 본문(최외곽) 문단만 다룬다. 한 번의 ⌘Z 로 되돌린다.
++ */
++import { textToGrid, gridToLines, type SplitMode, type JoinMode } from './table-text-convert.ts';
++import { readTableGrid, readCellText, writeCellText } from './table-ref.ts';
++import { currentTable } from './table-tools.ts';
++
++function run(ih: any, operationType: string, actionId: string, fn: (wasm: any) => any): void {
++  ih.executeOperation({
++    kind: 'snapshot',
++    operationType,
++    operation: fn,
++    meta: { actionId, domain: 'table', refresh: 'full', dirtyScope: 'document' },
++  });
++}
++
++/** 본문에서 고른 문단들(일부만 골라도 문단 전체). 표·글상자 안이면 null */
++export function selectedBodyParagraphs(ih: any): { sec: number; start: number; end: number } | null {
++  const sel = ih.cursor.getSelectionOrdered?.();
++  if (!sel) return null;
++  const { start, end } = sel;
++  const inBody = (p: any) => p.parentParaIndex === undefined && !(p.cellPath?.length);
++  if (!inBody(start) || !inBody(end) || start.sectionIndex !== end.sectionIndex) return null;
++  const last = end.charOffset === 0 && end.paragraphIndex > start.paragraphIndex ? end.paragraphIndex - 1 : end.paragraphIndex;
++  return { sec: start.sectionIndex, start: start.paragraphIndex, end: last };
++}
++
++/** 고른 문단들을 표로 바꾼다. 할 수 없으면 false */
++export function convertTextToTable(ih: any, mode: SplitMode, custom: string, keep: boolean): boolean {
++  const r = selectedBodyParagraphs(ih);
++  if (!r) return false;
++  const w = ih.wasm;
++  const lines: string[] = [];
++  for (let p = r.start; p <= r.end; p++) {
++    const len = w.getParagraphLength(r.sec, p);
++    lines.push(len ? w.getTextRange(r.sec, p, 0, len) : '');
++  }
++  const grid = textToGrid(lines, mode, custom, keep);
++  ih.cursor.clearSelection?.();
++  run(ih, 'textToTable', 'table:text-to-table', (wasm) => {
++    wasm.deleteRange(r.sec, r.start, 0, r.end, wasm.getParagraphLength(r.sec, r.end));
++    const made = wasm.createTable(r.sec, r.start, 0, grid.length, grid[0].length);
++    const loc = { sec: r.sec, ppi: made.paraIdx, ci: made.controlIdx };
++    const g = readTableGrid(wasm, loc);
++    grid.forEach((row, ri) => row.forEach((text, ci) => {
++      const cell = g.at(ri, ci);
++      if (cell && text) writeCellText(wasm, loc, cell.idx, text);
++    }));
++    const pos = { sectionIndex: r.sec, paragraphIndex: loc.ppi, charOffset: 0, parentParaIndex: loc.ppi, controlIndex: loc.ci, cellIndex: 0, cellParaIndex: 0 };
++    ih.cursor.moveTo(pos);
++    return pos;
++  });
++  return true;
++}
++
++/** 커서가 있는 표를 문자열로 바꾼다. 셀 블록 상태면 하지 않는다(한컴) */
++export function convertTableToText(ih: any, mode: JoinMode, custom: string): boolean {
++  if (ih.cursor.isInCellSelectionMode?.()) return false;
++  const cur = currentTable(ih);
++  if (!cur) return false;
++  const { loc } = cur;
++  const g = readTableGrid(ih.wasm, loc);
++  const rows: string[][] = [];
++  for (let r = 0; r < g.rows; r++) {
++    const row: string[] = [];
++    for (let c = 0; c < g.cols; c++) {
++      const cell = g.at(r, c);
++      row.push(cell && cell.row === r && cell.col === c ? readCellText(ih.wasm, loc, cell.idx) : '');
++    }
++    rows.push(row);
++  }
++  const lines = gridToLines(rows, mode, custom);
++  if (ih.cursor.isInTableObjectSelection?.()) ih.cursor.exitTableObjectSelection?.();
++  run(ih, 'tableToText', 'table:table-to-text', (wasm) => {
++    const at = wasm.getControlTextPositions(loc.sec, loc.ppi)[loc.ci] ?? 0;
++    wasm.deleteTableControl(loc.sec, loc.ppi, loc.ci);
++    let para = loc.ppi, off = at;
++    lines.forEach((line, i) => {
++      if (i > 0) { wasm.splitParagraph(loc.sec, para, off); para += 1; off = 0; }
++      if (line) { wasm.insertText(loc.sec, para, off, line); off += line.length; }
++    });
++    const pos = { sectionIndex: loc.sec, paragraphIndex: para, charOffset: off };
++    ih.cursor.moveTo(pos);
++    return pos;
++  });
++  return true;
++}
+diff --git a/rhwp-studio/src/engine/table-text-convert.ts b/rhwp-studio/src/engine/table-text-convert.ts
+new file mode 100644
+index 000000000..76c52729c
+--- /dev/null
++++ b/rhwp-studio/src/engine/table-text-convert.ts
+@@ -0,0 +1,57 @@
++/**
++ * OpenHWP: 문자열을 표로 / 표를 문자열로 (한컴 [입력-표-문자열을 표로], [표-표를 문자열로]) — 나누기·잇기 규칙.
++ *
++ * 문자열을 표로: 줄은 문단(Enter), 칸은 고른 구분 방법으로 나눈다.
++ *  - auto: 탭 또는 3칸 이상의 빈칸 / tab / comma / spaces(3칸 이상 빈칸) / chars(입력한 글자 하나하나) / string(입력한 낱말 전체)
++ *  - 구분자 유지: 구분 기호를 앞 칸 글 끝에 남긴다
++ *  - 한컴 97 괘선 그리기 문자(선 그리기 문자)는 지원하지 않는다
++ * 표를 문자열로: 칸 사이에 탭·쉼표·빈칸·기타 문자열, 줄 사이에 문단 나눔.
++ * 이 파일은 순수 함수다.
++ */
++
++export type SplitMode = 'auto' | 'tab' | 'comma' | 'spaces' | 'chars' | 'string';
++
++function escapeRe(s: string): string {
++  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
++}
++
++function separatorRe(mode: SplitMode, custom: string): RegExp | null {
++  switch (mode) {
++    case 'auto': return /\t| {3,}/g;
++    case 'tab': return /\t/g;
++    case 'comma': return /,/g;
++    case 'spaces': return / {3,}/g;
++    case 'chars': return custom ? new RegExp(`[${escapeRe(custom)}]`, 'g') : null;
++    case 'string': return custom ? new RegExp(escapeRe(custom), 'g') : null;
++  }
++}
++
++/** 한 문단을 칸들로 */
++export function splitLine(line: string, mode: SplitMode, custom = '', keep = false): string[] {
++  const re = separatorRe(mode, custom);
++  if (!re) return [line];
++  const out: string[] = [];
++  let last = 0;
++  for (const m of line.matchAll(re)) {
++    const end = m.index! + (keep ? m[0].length : 0);
++    out.push(line.slice(last, end));
++    last = m.index! + m[0].length;
++  }
++  out.push(line.slice(last));
++  return out;
++}
++
++/** 문단들 → 줄·칸 격자(칸 수는 가장 많은 줄에 맞추고 모자란 칸은 빈 글) */
++export function textToGrid(lines: string[], mode: SplitMode, custom = '', keep = false): string[][] {
++  const rows = lines.map((l) => splitLine(l, mode, custom, keep));
++  const cols = Math.max(1, ...rows.map((r) => r.length));
++  return rows.map((r) => [...r, ...Array(cols - r.length).fill('')]);
++}
++
++export type JoinMode = 'tab' | 'comma' | 'space' | 'custom';
++
++/** 표 글(줄마다 칸 글) → 문단들. 셀 안 줄바꿈은 빈칸으로 바꾼다 */
++export function gridToLines(rows: string[][], mode: JoinMode, custom = ''): string[] {
++  const sep = mode === 'tab' ? '\t' : mode === 'comma' ? ',' : mode === 'space' ? ' ' : custom;
++  return rows.map((r) => r.map((c) => c.replace(/\n/g, ' ')).join(sep));
++}
+diff --git a/rhwp-studio/src/engine/table-tools.ts b/rhwp-studio/src/engine/table-tools.ts
+new file mode 100644
+index 000000000..4c961545b
+--- /dev/null
++++ b/rhwp-studio/src/engine/table-tools.ts
+@@ -0,0 +1,223 @@
++/**
++ * OpenHWP: 한컴 표 메뉴 기능을 문서에 적용한다 — 자동 채우기·표 뒤집기·정렬·셀 붙이기.
++ * 계산 규칙은 table-autofill / table-flip / table-sort 의 순수 함수가, 셀 찾기는 table-ref 가 맡는다.
++ * 모두 한 번의 ⌘Z 로 되돌린다(executeOperation snapshot). 중첩 표(셀 안의 표)는 아직 지원하지 않는다.
++ */
++import { autofill } from './table-autofill.ts';
++import { cellLook, flipTable, type FlipMode } from './table-flip.ts';
++import { sortOrder, type SortKey } from './table-sort.ts';
++import { captureCell, placeCell, type CellContent } from './table-cell-content.ts';
++import { readTableGrid, readCellText, writeCellText, type TableGrid, type TableLoc } from './table-ref.ts';
++import type { CellBlockClip } from './cell-block-clipboard.ts';
++
++/** 커서(또는 고른 표 개체)가 있는 최외곽 표. 중첩 표면 null */
++export function currentTable(ih: any): { loc: TableLoc; cellIdx: number | null } | null {
++  const ref = ih.cursor.isInTableObjectSelection?.() ? ih.cursor.getSelectedTableRef?.() : null;
++  if (ref) return ref.cellPath && ref.cellPath.length > 1 ? null : { loc: { sec: ref.sec, ppi: ref.ppi, ci: ref.ci }, cellIdx: null };
++  if (!ih.cursor.isInCell?.()) return null;
++  const pos = ih.cursor.getPosition();
++  if (pos.cellPath && pos.cellPath.length > 1) return null;
++  return { loc: { sec: pos.sectionIndex, ppi: pos.parentParaIndex, ci: pos.controlIndex }, cellIdx: pos.cellIndex };
++}
++
++/** 셀 블록을 보이는 칸 기준 직사각형으로 */
++export type BlockRect = { loc: TableLoc; grid: TableGrid; r1: number; c1: number; r2: number; c2: number };
++
++export function selectedBlockRect(ih: any): BlockRect | null {
++  if (!ih.cursor.isInCellSelectionMode?.()) return null;
++  const block = ih.getSelectedCellBlock?.();
++  const range = ih.cursor.getSelectedCellRange?.();
++  if (!block || !range || block.cellPath) return null;
++  const loc = { sec: block.sec, ppi: block.ppi, ci: block.ci };
++  const grid = readTableGrid(ih.wasm, loc);
++  // 엔진 격자 칸 → 보이는 칸: 블록 안 셀들의 보이는 범위로 잡는다
++  const cells = grid.cells.filter((c) => block.cellIndices.includes(c.idx));
++  if (cells.length === 0) return null;
++  return {
++    loc, grid,
++    r1: Math.min(...cells.map((c) => c.row)), c1: Math.min(...cells.map((c) => c.col)),
++    r2: Math.max(...cells.map((c) => c.row + c.rowSpan - 1)), c2: Math.max(...cells.map((c) => c.col + c.colSpan - 1)),
++  };
++}
++
++/** 한 번의 되돌리기로 묶어 문서를 바꾼다 */
++function run(ih: any, operationType: string, actionId: string, fn: (wasm: any) => void): void {
++  const selection = ih.cursor.captureCellSelection?.() ?? null;
++  ih.executeOperation({
++    kind: 'snapshot',
++    operationType,
++    operation: (wasm: any) => { fn(wasm); return ih.cursor.getPosition(); },
++    selectionBefore: selection ? { mode: 'cellBlock', state: selection } : null,
++    meta: { actionId, domain: 'table', refresh: 'full', dirtyScope: 'document' },
++  });
++  ih.updateCellSelection?.();
++}
++
++// ── 자동 채우기 ──
++
++/** 셀 블록을 자동 채우기. 할 수 없으면 false */
++export function autofillBlock(ih: any): boolean {
++  const b = selectedBlockRect(ih);
++  if (!b) return false;
++  const anchorAt = (r: number, c: number) => {
++    const cell = b.grid.at(r, c);
++    return cell && cell.row === r && cell.col === c ? cell : null;
++  };
++  const texts: (string | null)[][] = [];
++  for (let r = b.r1; r <= b.r2; r++) {
++    const row: (string | null)[] = [];
++    for (let c = b.c1; c <= b.c2; c++) {
++      const cell = anchorAt(r, c);
++      row.push(cell ? readCellText(ih.wasm, b.loc, cell.idx) : null);
++    }
++    texts.push(row);
++  }
++  const result = autofill(texts);
++  if (!result) return false;
++  run(ih, 'tableAutofill', 'table:autofill', (wasm) => {
++    const seeds = new Map<string, CellContent>();
++    for (let r = 0; r < texts.length; r++) {
++      for (let c = 0; c < texts[r].length; c++) {
++        const next = result.texts[r][c];
++        if (next === null || next === texts[r][c]) continue;
++        const cell = anchorAt(b.r1 + r, b.c1 + c)!;
++        const from = result.repeatOf.get(`${r}:${c}`);
++        if (from) {
++          // 되풀이는 입력한 셀 모양(글자·문단 모양)째 복사한다(한컴)
++          if (!seeds.has(from)) {
++            const [sr, sc] = from.split(':').map(Number);
++            seeds.set(from, captureCell(wasm, b.loc, anchorAt(b.r1 + sr, b.c1 + sc)!.idx));
++          }
++          placeCell(wasm, b.loc, cell.idx, seeds.get(from)!);
++        } else {
++          writeCellText(wasm, b.loc, cell.idx, next);
++        }
++      }
++    }
++  });
++  return true;
++}
++
++// ── 표 뒤집기 ──
++
++export function flipCurrentTable(ih: any, mode: FlipMode, flipPadding: boolean): boolean {
++  const cur = currentTable(ih);
++  if (!cur) return false;
++  const props = ih.wasm.getTableProperties(cur.loc.sec, cur.loc.ppi, cur.loc.ci);
++  if (props?.sizeLocked || props?.protect) return false; // 한컴: 크기 고정·개체 보호면 못 한다
++  if (ih.cursor.isInCellSelectionMode?.()) ih.cursor.exitCellSelectionMode();
++  const entry = ih.cursor.getPosition();
++  run(ih, 'tableFlip', 'table:flip', (wasm) => {
++    flipTable(wasm, cur.loc, mode, flipPadding);
++    if (cur.cellIdx !== null) {
++      // 커서는 표 첫 셀로 (원래 셀은 다른 자리로 옮겨졌다)
++      ih.cursor.moveTo({ ...entry, cellIndex: 0, cellParaIndex: 0, charOffset: 0 });
++    }
++  });
++  return true;
++}
++
++// ── 정렬 ──
++
++/** 셀 블록의 줄들을 정렬. 블록이 1줄이거나 합친 셀이 줄을 넘으면 false */
++export function sortBlock(ih: any, keys: SortKey[]): boolean {
++  const b = selectedBlockRect(ih);
++  if (!b || b.r2 === b.r1) return false;
++  const rows: { cells: (number | null)[]; texts: string[] }[] = [];
++  for (let r = b.r1; r <= b.r2; r++) {
++    const cells: (number | null)[] = [];
++    const texts: string[] = [];
++    for (let c = b.c1; c <= b.c2; c++) {
++      const cell = b.grid.at(r, c);
++      if (!cell || cell.rowSpan > 1 || cell.row < b.r1 || cell.col < b.c1 || cell.col + cell.colSpan - 1 > b.c2) return false;
++      const anchor = cell.col === c;
++      cells.push(anchor ? cell.idx : null);
++      texts.push(anchor ? readCellText(ih.wasm, b.loc, cell.idx) : '');
++    }
++    rows.push({ cells, texts });
++  }
++  // 줄마다 합친 모양이 다르면 줄을 맞바꿀 수 없다
++  const shape = (x: { cells: (number | null)[] }) => x.cells.map((v) => (v === null ? 0 : 1)).join('');
++  if (rows.some((x) => shape(x) !== shape(rows[0]))) return false;
++  const order = sortOrder(rows.map((x) => x.texts), keys);
++  if (order.every((v, i) => v === i)) return true;
++  run(ih, 'tableSort', 'table:sort', (wasm) => {
++    const saved = rows.map((x) => x.cells.map((idx) => (idx === null ? null : {
++      content: captureCell(wasm, b.loc, idx),
++      look: cellLook(wasm.getCellProperties(b.loc.sec, b.loc.ppi, b.loc.ci, idx)),
++    })));
++    order.forEach((from, to) => {
++      if (from === to) return;
++      rows[to].cells.forEach((idx, k) => {
++        const s = saved[from][k];
++        if (idx === null || !s) return;
++        wasm.setCellProperties(b.loc.sec, b.loc.ppi, b.loc.ci, idx, s.look);
++        placeCell(wasm, b.loc, idx, s.content);
++      });
++    });
++  });
++  return true;
++}
++
++// ── 셀 붙이기 ──
++
++export type CellPasteMode = 'insert-above' | 'insert-below' | 'insert-left' | 'insert-right' | 'overwrite' | 'contents' | 'nested';
++
++/** 복사본을 (r, c) 를 왼쪽 위로 삼아 채운다. withLook 이면 셀 모양도 */
++function fillFrom(wasm: any, loc: TableLoc, clip: CellBlockClip, r0: number, c0: number, withLook: boolean): void {
++  const grid = readTableGrid(wasm, loc);
++  const done = new Set<number>();
++  for (const e of clip.entries) {
++    const cell = grid.at(r0 + e.dr, c0 + e.dc);
++    if (!cell || done.has(cell.idx)) continue;
++    done.add(cell.idx);
++    if (withLook && e.props) wasm.setCellProperties(loc.sec, loc.ppi, loc.ci, cell.idx, e.props);
++    placeCell(wasm, loc, cell.idx, { text: e.text, html: e.html });
++  }
++}
++
++/** 셀 붙이기 창에서 고른 방법으로 붙인다 */
++export function pasteCells(ih: any, clip: CellBlockClip, mode: CellPasteMode): boolean {
++  const cur = currentTable(ih);
++  if (!cur || cur.cellIdx === null) return false;
++  const { loc } = cur;
++  const here = readTableGrid(ih.wasm, loc).cells.find((c) => c.idx === cur.cellIdx);
++  if (!here) return false;
++  const entry = ih.cursor.getPosition();
++  run(ih, 'cellPaste', 'edit:paste-cells', (wasm) => {
++    const engine = wasm.getCellInfo(loc.sec, loc.ppi, loc.ci, cur.cellIdx); // 엔진 격자 줄·칸
++    let r0 = here.row, c0 = here.col;
++    if (mode === 'insert-above' || mode === 'insert-below') {
++      const at = mode === 'insert-above' ? engine.row : engine.row + engine.rowSpan - 1;
++      for (let i = 0; i < clip.rows; i++) wasm.insertTableRow(loc.sec, loc.ppi, loc.ci, at, mode === 'insert-below');
++      if (mode === 'insert-below') r0 = here.row + here.rowSpan;
++    } else if (mode === 'insert-left' || mode === 'insert-right') {
++      const at = mode === 'insert-left' ? engine.col : engine.col + engine.colSpan - 1;
++      for (let i = 0; i < clip.cols; i++) wasm.insertTableColumn(loc.sec, loc.ppi, loc.ci, at, mode === 'insert-right');
++      if (mode === 'insert-right') c0 = here.col + here.colSpan;
++    } else if (mode === 'nested') {
++      pasteAsNestedTable(wasm, loc, cur.cellIdx!, clip);
++      return;
++    }
++    fillFrom(wasm, loc, clip, r0, c0, mode !== 'contents');
++    ih.cursor.moveTo({ ...entry, cellParaIndex: 0, charOffset: 0 });
++  });
++  return true;
++}
++
++/** 셀 안에 표로 넣기: 커서 셀 끝에 복사본 크기의 표를 만들고 글을 채운다 */
++function pasteAsNestedTable(wasm: any, loc: TableLoc, cellIdx: number, clip: CellBlockClip): void {
++  const paras = wasm.getCellParagraphCount(loc.sec, loc.ppi, loc.ci, cellIdx);
++  const lastLen = wasm.getCellParagraphLength(loc.sec, loc.ppi, loc.ci, cellIdx, paras - 1);
++  const path = [{ controlIndex: loc.ci, cellIndex: cellIdx, cellParaIndex: paras - 1 }];
++  const r = wasm.createTableInCellByPath(loc.sec, loc.ppi, path, lastLen, { rowCount: clip.rows, colCount: clip.cols });
++  if (!r?.ok) throw new Error('셀 안에 표를 만들 수 없어요');
++  const inner = { ...path[0], cellParaIndex: r.cellParaIdx };
++  const dims = JSON.parse(wasm.doc.getTableDimensionsByPath(loc.sec, loc.ppi, JSON.stringify([inner, { controlIndex: r.controlIdx, cellIndex: 0, cellParaIndex: 0 }])));
++  for (let i = 0; i < dims.cellCount; i++) {
++    const cellPath = [inner, { controlIndex: r.controlIdx, cellIndex: i, cellParaIndex: 0 }];
++    const info = JSON.parse(wasm.doc.getCellInfoByPath(loc.sec, loc.ppi, JSON.stringify(cellPath)));
++    const e = clip.entries.find((x) => x.dr === info.row && x.dc === info.col);
++    if (e?.text) wasm.insertTextInCellByPath(loc.sec, loc.ppi, JSON.stringify(cellPath), 0, e.text.replace(/\n/g, ' '));
++  }
++}
+diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
+index a34038649..23bf4aba4 100644
+--- a/rhwp-studio/src/main.ts
++++ b/rhwp-studio/src/main.ts
+@@ -48,6 +48,7 @@ import { tableCommands } from '@/command/commands/table';
+ import { pageCommands } from '@/command/commands/page';
+ import { toolCommands } from '@/command/commands/tool';
+ import { hancomCommands, hancomFormatCommands } from '@/command/commands/hancom';
++import { tableToolCommands } from '@/command/commands/table-tools';
+ import { installPwaFileHandling, type FileHandlingWindowLike } from '@/command/pwa-file-handling';
+ import {
+   isSupportedDocumentFileName,
+@@ -435,6 +436,7 @@ registry.registerAll(tableCommands);
+ registry.registerAll(pageCommands);
+ registry.registerAll(toolCommands);
+ registry.registerAll(hancomCommands);
++registry.registerAll(tableToolCommands);
+ registry.registerAll(hancomFormatCommands);
+ // 한컴 대화상자 밑줄 글자 키 (데스크톱 앱 전용)
+ if (isNativeDesktopHost()) installDialogMnemonics();
+diff --git a/rhwp-studio/src/style.css b/rhwp-studio/src/style.css
+index 8d08dbfa5..947372818 100644
+--- a/rhwp-studio/src/style.css
++++ b/rhwp-studio/src/style.css
+@@ -17,6 +17,7 @@
+ @import './styles/options-dialog.css';
+ @import './styles/font-set-dialog.css';
+ @import './styles/table-cell-props.css';
++@import './styles/table-tool.css';
+ @import './styles/form-overlay.css';
+ @import './styles/find-dialog.css';
+ @import './styles/symbols-dialog.css';
+diff --git a/rhwp-studio/src/styles/table-tool.css b/rhwp-studio/src/styles/table-tool.css
+new file mode 100644
+index 000000000..f3d736b85
+--- /dev/null
++++ b/rhwp-studio/src/styles/table-tool.css
+@@ -0,0 +1,12 @@
++/* OpenHWP: 표 도구 선택 창(뒤집기·셀 붙이기·정렬·문자열↔표·표마당) */
++.table-tool-body { display: flex; flex-direction: column; gap: 8px; }
++.table-tool-field { margin: 0; }
++fieldset.table-tool-field { border: 1px solid var(--color-border, #ccc); padding: 6px 10px 8px; display: flex; flex-wrap: wrap; gap: 4px 14px; }
++fieldset.table-tool-field legend { padding: 0 4px; }
++.table-tool-field label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
++.table-tool-note label { color: var(--color-text-secondary, #666); white-space: normal; }
++.table-madang-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; max-height: 260px; overflow: auto; }
++.table-madang-item { border: 1px solid var(--color-border, #ccc); padding: 4px; cursor: pointer; text-align: center; font-size: 11px; }
++.table-madang-item.selected { outline: 2px solid var(--color-accent, #2f6fde); }
++.table-madang-item table { border-collapse: collapse; width: 100%; margin-bottom: 3px; }
++.table-madang-item td { height: 9px; border: 1px solid #888; }
+diff --git a/rhwp-studio/src/ui/table-madang-dialog.ts b/rhwp-studio/src/ui/table-madang-dialog.ts
+new file mode 100644
+index 000000000..60fa32566
+--- /dev/null
++++ b/rhwp-studio/src/ui/table-madang-dialog.ts
+@@ -0,0 +1,116 @@
++/**
++ * OpenHWP: 표마당 창 — 서식 목록(미리 보기 그림)·적용할 서식·적용 대상·처음 값으로.
++ */
++import { ModalDialog } from './dialog';
++import { showToast } from './toast';
++import { MADANG_PRESETS, DEFAULT_MADANG_OPTIONS, cellStyle, applyMadang, type MadangOptions } from '@/engine/table-madang';
++import { currentTable } from '@/engine/table-tools';
++
++const LABELS: [keyof MadangOptions, string][] = [
++  ['border', '테두리'], ['charShape', '글자 모양과 문단 모양'], ['fill', '셀 배경'], ['grayscale', '회색조'],
++  ['headerRow', '제목 줄'], ['lastRow', '마지막 줄'], ['firstCol', '첫째 칸'], ['lastCol', '마지막 칸'],
++];
++
++class TableMadangDialog extends ModalDialog {
++  private selected = 0;
++  private opts: MadangOptions = { ...DEFAULT_MADANG_OPTIONS };
++  private finish!: (v: { preset: number; opts: MadangOptions } | null) => void;
++
++  constructor() { super('표마당', 460); }
++
++  private preview(i: number): HTMLElement {
++    const p = MADANG_PRESETS[i];
++    const item = document.createElement('div');
++    item.className = 'table-madang-item';
++    item.dataset.index = String(i);
++    item.tabIndex = 0;
++    const t = document.createElement('table');
++    for (let r = 0; r < 4; r++) {
++      const tr = document.createElement('tr');
++      for (let c = 0; c < 4; c++) {
++        const td = document.createElement('td');
++        const s = cellStyle(p, this.opts, { row: r, col: c, rows: 4, cols: 4, header: r === 0 });
++        if (s.fill && this.opts.fill) td.style.background = s.fill;
++        td.style.borderColor = p.line;
++        tr.appendChild(td);
++      }
++      t.appendChild(tr);
++    }
++    item.append(t, p.name);
++    item.addEventListener('click', () => { this.selected = i; this.refresh(); });
++    item.addEventListener('dblclick', () => { this.selected = i; this.onConfirm(); this.hide(); });
++    return item;
++  }
++
++  protected createBody(): HTMLElement {
++    const body = document.createElement('div');
++    body.className = 'table-tool-body';
++    const list = document.createElement('div');
++    list.className = 'table-madang-list';
++    body.appendChild(list);
++    for (const [title, keys] of [['적용할 서식', LABELS.slice(0, 4)], ['적용 대상', LABELS.slice(4)]] as const) {
++      const fs = document.createElement('fieldset');
++      fs.className = 'table-tool-field';
++      const lg = document.createElement('legend');
++      lg.textContent = title;
++      fs.appendChild(lg);
++      for (const [k, label] of keys) {
++        const lab = document.createElement('label');
++        const cb = document.createElement('input');
++        cb.type = 'checkbox';
++        cb.dataset.opt = k;
++        cb.addEventListener('change', () => { this.opts = { ...this.opts, [k]: cb.checked }; this.refresh(); });
++        lab.append(cb, ` ${label}`);
++        fs.appendChild(lab);
++      }
++      body.appendChild(fs);
++    }
++    const reset = document.createElement('button');
++    reset.type = 'button';
++    reset.className = 'dialog-btn';
++    reset.textContent = '처음 값으로';
++    reset.addEventListener('click', () => { this.opts = { ...DEFAULT_MADANG_OPTIONS }; this.refresh(); });
++    body.appendChild(reset);
++    return body;
++  }
++
++  private refresh(): void {
++    const list = this.dialog.querySelector('.table-madang-list')!;
++    list.replaceChildren(...MADANG_PRESETS.map((_, i) => this.preview(i)));
++    list.querySelector(`[data-index="${this.selected}"]`)?.classList.add('selected');
++    for (const cb of this.dialog.querySelectorAll<HTMLInputElement>('input[data-opt]')) {
++      cb.checked = this.opts[cb.dataset.opt as keyof MadangOptions];
++    }
++  }
++
++  protected onConfirm(): void { this.finish({ preset: this.selected, opts: this.opts }); }
++
++  override hide(): void { this.finish(null); super.hide(); }
++
++  open(): Promise<{ preset: number; opts: MadangOptions } | null> {
++    return new Promise((resolve) => {
++      let settled = false;
++      this.finish = (v) => { if (!settled) { settled = true; resolve(v); } };
++      this.show();
++      this.refresh();
++    });
++  }
++}
++
++/** 표마당 창을 열고 고른 서식을 지금 표에 입힌다(한 번의 ⌘Z) */
++export async function openTableMadang(ih: any): Promise<void> {
++  const cur = currentTable(ih);
++  if (!cur) return;
++  const v = await new TableMadangDialog().open();
++  if (!v) return;
++  try {
++    ih.executeOperation({
++      kind: 'snapshot',
++      operationType: 'tableMadang',
++      operation: (wasm: any) => { applyMadang(wasm, cur.loc, MADANG_PRESETS[v.preset], v.opts); return ih.cursor.getPosition(); },
++      meta: { actionId: 'table:madang', domain: 'table', refresh: 'full', dirtyScope: 'document' },
++    });
++  } catch (e) {
++    showToast({ message: `표마당을 입히지 못했어요: ${e instanceof Error ? e.message : String(e)}` });
++  }
++}
+diff --git a/rhwp-studio/src/ui/table-tool-dialog.ts b/rhwp-studio/src/ui/table-tool-dialog.ts
+new file mode 100644
+index 000000000..a3626cf9a
+--- /dev/null
++++ b/rhwp-studio/src/ui/table-tool-dialog.ts
+@@ -0,0 +1,115 @@
++/**
++ * OpenHWP: 표 도구(뒤집기·셀 붙이기·정렬·문자열↔표·표마당)가 함께 쓰는 간단한 선택 창.
++ * 항목 목록(라디오·체크·입력·목록)을 받아 창을 그리고, 확인하면 값 묶음을, 취소하면 null 을 돌려준다.
++ * 밑줄 글자 키는 패치 0004 의 모달 지킴이가 라벨의 (X) 표기를 보고 처리한다.
++ */
++import { ModalDialog } from './dialog';
++
++export type ToolField =
++  | { kind: 'radio'; id: string; label: string; options: { value: string; label: string }[]; value: string }
++  | { kind: 'check'; id: string; label: string; value: boolean }
++  | { kind: 'text'; id: string; label: string; value: string; width?: number }
++  | { kind: 'select'; id: string; label: string; options: { value: string; label: string }[]; value: string }
++  | { kind: 'note'; id: string; label: string };
++
++export type ToolValues = Record<string, string | boolean>;
++
++class TableToolDialog extends ModalDialog {
++  private finish!: (v: ToolValues | null) => void;
++  private readonly fields: ToolField[];
++
++  constructor(title: string, fields: ToolField[], width = 360) {
++    super(title, width);
++    this.fields = fields;
++  }
++
++  protected createBody(): HTMLElement {
++    const body = document.createElement('div');
++    body.className = 'table-tool-body';
++    for (const f of this.fields) body.appendChild(this.renderField(f));
++    return body;
++  }
++
++  private renderField(f: ToolField): HTMLElement {
++    const row = document.createElement(f.kind === 'radio' ? 'fieldset' : 'div');
++    row.className = `table-tool-field table-tool-${f.kind}`;
++    row.dataset.field = f.id;
++    if (f.kind === 'radio') {
++      const legend = document.createElement('legend');
++      legend.textContent = f.label;
++      row.appendChild(legend);
++      for (const o of f.options) {
++        const lab = document.createElement('label');
++        const input = document.createElement('input');
++        input.type = 'radio';
++        input.name = `tt-${f.id}`;
++        input.value = o.value;
++        input.checked = o.value === f.value;
++        lab.append(input, ` ${o.label}`);
++        row.appendChild(lab);
++      }
++      return row;
++    }
++    const lab = document.createElement('label');
++    if (f.kind === 'note') { lab.textContent = f.label; row.appendChild(lab); return row; }
++    if (f.kind === 'check') {
++      const input = document.createElement('input');
++      input.type = 'checkbox';
++      input.checked = f.value;
++      lab.append(input, ` ${f.label}`);
++    } else if (f.kind === 'text') {
++      const input = document.createElement('input');
++      input.type = 'text';
++      input.value = f.value;
++      input.style.width = `${f.width ?? 80}px`;
++      lab.append(`${f.label} `, input);
++    } else {
++      const sel = document.createElement('select');
++      for (const o of f.options) {
++        const opt = document.createElement('option');
++        opt.value = o.value;
++        opt.textContent = o.label;
++        sel.appendChild(opt);
++      }
++      sel.value = f.value;
++      lab.append(`${f.label} `, sel);
++    }
++    row.appendChild(lab);
++    return row;
++  }
++
++  private collect(): ToolValues {
++    const out: ToolValues = {};
++    for (const f of this.fields) {
++      const row = this.dialog.querySelector(`[data-field="${f.id}"]`)!;
++      if (f.kind === 'radio') out[f.id] = (row.querySelector('input:checked') as HTMLInputElement | null)?.value ?? f.value;
++      else if (f.kind === 'check') out[f.id] = (row.querySelector('input') as HTMLInputElement).checked;
++      else if (f.kind === 'text') out[f.id] = (row.querySelector('input') as HTMLInputElement).value;
++      else if (f.kind === 'select') out[f.id] = (row.querySelector('select') as HTMLSelectElement).value;
++    }
++    return out;
++  }
++
++  protected onConfirm(): void {
++    this.finish(this.collect());
++  }
++
++  override hide(): void {
++    this.finish(null);
++    super.hide();
++  }
++
++  open(): Promise<ToolValues | null> {
++    return new Promise((resolve) => {
++      let settled = false;
++      this.finish = (v) => { if (!settled) { settled = true; resolve(v); } };
++      this.show();
++      (this.dialog.querySelector('input, select') as HTMLElement | null)?.focus();
++    });
++  }
++}
++
++/** 선택 창을 띄우고 값을 받는다. 취소하면 null */
++export function askTableTool(title: string, fields: ToolField[], width?: number): Promise<ToolValues | null> {
++  return new TableToolDialog(title, fields, width).open();
++}
+diff --git a/rhwp-studio/tests/table-autofill.test.ts b/rhwp-studio/tests/table-autofill.test.ts
+new file mode 100644
+index 000000000..5bc4f3cda
+--- /dev/null
++++ b/rhwp-studio/tests/table-autofill.test.ts
+@@ -0,0 +1,50 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { autofill, findRule, fillDown } from '../src/engine/table-autofill.ts';
++
++const take = (seeds: string[], n: number) => Array.from({ length: n }, (_, k) => findRule(seeds)(k));
++
++test('숫자 증가·간격·앞뒤 글자·소수·0 채움', () => {
++  assert.deepEqual(take(['1', '2'], 3), ['3', '4', '5']);
++  assert.deepEqual(take(['10', '20'], 2), ['30', '40']);
++  assert.deepEqual(take(['제1호', '제2호'], 2), ['제3호', '제4호']);
++  assert.deepEqual(take(['1.5', '2'], 2), ['2.5', '3.0']);
++  assert.deepEqual(take(['007'], 1), ['007']); // 숫자 하나면 같은 값
++  assert.deepEqual(take(['007', '008'], 2), ['009', '010']);
++});
++
++test('목록: 요일·월·천간·대소문자·간격', () => {
++  assert.deepEqual(take(['월요일'], 3), ['화요일', '수요일', '목요일']);
++  assert.deepEqual(take(['토', '일'], 2), ['월', '화']);
++  assert.deepEqual(take(['Monday'], 1), ['Tuesday']);
++  assert.deepEqual(take(['JAN', 'MAR'], 2), ['MAY', 'JUL']);
++  assert.deepEqual(take(['갑'], 2), ['을', '병']);
++  assert.deepEqual(take(['갑자'], 1), ['을축']);
++});
++
++test('규칙 없으면 되풀이', () => {
++  assert.deepEqual(take(['사과', '배'], 3), ['사과', '배', '사과']);
++  assert.deepEqual(take(['1', '5', '6'], 2), ['1', '5']);
++});
++
++test('방향: 칸이 더 적을 때만 위→아래', () => {
++  assert.equal(fillDown(4, 3), true);
++  assert.equal(fillDown(3, 4), false);
++  assert.equal(fillDown(3, 3), false);
++});
++
++test('5×5 에 1,2 → 3…25 (다음 줄 첫 셀이 비면 이어서)', () => {
++  const b = Array.from({ length: 5 }, () => Array(5).fill(''));
++  b[0][0] = '1'; b[0][1] = '2';
++  const r = autofill(b)!;
++  assert.deepEqual(r.texts.flat(), Array.from({ length: 25 }, (_, i) => String(i + 1)));
++});
++
++test('줄마다 새 씨앗, 빈 첫 셀 블록은 하지 않음, 가려진 자리는 그대로', () => {
++  const r = autofill([['A', '', ''], ['월', '', '']])!;
++  assert.deepEqual(r.texts, [['A', 'B', 'C'], ['월', '화', '수']]);
++  assert.equal(autofill([['', '1']]), null);
++  const m = autofill([['사과', null, ''], ['', '', '']])!;
++  assert.deepEqual(m.texts[0], ['사과', null, '사과']);
++  assert.equal(m.repeatOf.get('0:2'), '0:0');
++});
+diff --git a/rhwp-studio/tests/table-ref.test.ts b/rhwp-studio/tests/table-ref.test.ts
+new file mode 100644
+index 000000000..757f88c57
+--- /dev/null
++++ b/rhwp-studio/tests/table-ref.test.ts
+@@ -0,0 +1,47 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import {
++  columnName, columnIndex, parseCellRef, parseRangeRef, formatCellRef, formatRangeRef, buildGrid,
++} from '../src/engine/table-ref.ts';
++
++test('열 이름 ↔ 번호', () => {
++  for (const [n, s] of [[0, 'A'], [25, 'Z'], [26, 'AA'], [27, 'AB'], [701, 'ZZ'], [702, 'AAA']] as const) {
++    assert.equal(columnName(n), s);
++    assert.equal(columnIndex(s), n);
++  }
++  assert.equal(columnIndex('a'), 0);
++  assert.equal(columnIndex('1'), -1);
++});
++
++test('셀 주소: 지금 표와 다른 표', () => {
++  assert.deepEqual(parseCellRef('B3'), { table: null, row: 2, col: 1 });
++  assert.deepEqual(parseCellRef('표2!C10'), { table: '표2', row: 9, col: 2 });
++  assert.equal(parseCellRef('B0'), null);
++  assert.equal(parseCellRef('3B'), null);
++  assert.equal(formatCellRef({ table: '표1', row: 0, col: 0 }), '표1!A1');
++});
++
++test('범위 주소는 작은 쪽부터로 정리', () => {
++  assert.deepEqual(parseRangeRef('표1!C4:A1'), { table: '표1', startRow: 0, startCol: 0, endRow: 3, endCol: 2 });
++  assert.deepEqual(parseRangeRef('B2'), { table: null, startRow: 1, startCol: 1, endRow: 1, endCol: 1 });
++  assert.equal(parseRangeRef('A1:B2:C3'), null);
++  assert.equal(formatRangeRef({ table: null, startRow: 0, startCol: 0, endRow: 2, endCol: 1 }), 'A1:B3');
++  assert.equal(formatRangeRef({ table: '표3', startRow: 1, startCol: 1, endRow: 1, endCol: 1 }), '표3!B2');
++});
++
++test('격자: 폭 0 칸을 빼고 보이는 칸으로 셀을 찾는다', () => {
++  // 엔진 격자 4칸 중 경계 2와 3이 같은 위치(폭 0 칸) → 보이는 칸 3개
++  const vis = (k: number) => [0, 1, 2, 2, 3][k];
++  const g = buildGrid({ sec: 0, ppi: 0, ci: 0 }, 2, [
++    { idx: 0, row: 0, col: 0, rowSpan: 1, colSpan: 1 },
++    { idx: 1, row: 0, col: 1, rowSpan: 2, colSpan: 1 },
++    { idx: 2, row: 0, col: 2, rowSpan: 1, colSpan: 2 },
++    { idx: 3, row: 1, col: 0, rowSpan: 1, colSpan: 1 },
++    { idx: 4, row: 1, col: 2, rowSpan: 1, colSpan: 2 },
++  ], vis);
++  assert.equal(g.cols, 3);
++  assert.equal(g.at(0, 2)?.idx, 2);
++  assert.equal(g.at(1, 1)?.idx, 1); // 세로로 합친 셀
++  assert.equal(g.at(1, 2)?.idx, 4);
++  assert.equal(g.at(0, 3), undefined);
++});
+diff --git a/rhwp-studio/tests/table-sort-convert.test.ts b/rhwp-studio/tests/table-sort-convert.test.ts
+new file mode 100644
+index 000000000..3872f82f4
+--- /dev/null
++++ b/rhwp-studio/tests/table-sort-convert.test.ts
+@@ -0,0 +1,39 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { sortOrder, compareBy, parseSortDate } from '../src/engine/table-sort.ts';
++import { splitLine, textToGrid, gridToLines } from '../src/engine/table-text-convert.ts';
++
++test('정렬: 글자와 숫자 형식이 다르다 (한컴 예: 10,2,1,20)', () => {
++  const rows = [['10'], ['2'], ['1'], ['20']];
++  assert.deepEqual(sortOrder(rows, [{ col: 0, format: 'text', descending: false }]).map((i) => rows[i][0]), ['1', '10', '2', '20']);
++  assert.deepEqual(sortOrder(rows, [{ col: 0, format: 'number', descending: false }]).map((i) => rows[i][0]), ['1', '2', '10', '20']);
++});
++
++test('정렬: 두 번째 키·내림차순·같은 값은 원래 순서', () => {
++  const rows = [['홍길동', '90'], ['임꺽정', '80'], ['황진이', '90'], ['강감찬', '80']];
++  const o = sortOrder(rows, [{ col: 1, format: 'number', descending: true }, { col: 0, format: 'text', descending: false }]);
++  assert.deepEqual(o.map((i) => rows[i][0]), ['홍길동', '황진이', '강감찬', '임꺽정']);
++});
++
++test('정렬: 날짜·코드·빈 칸', () => {
++  assert.ok(parseSortDate('2026-12-15') > parseSortDate('26-1-2') === true);
++  assert.equal(parseSortDate('99-1-1'), Date.UTC(1999, 0, 1));
++  assert.ok(compareBy('date', '12/31/2025', '2026-01-01') < 0);
++  assert.ok(compareBy('code', 'SENSOR', 'character') < 0);
++  assert.ok(compareBy('text', 'character', 'SENSOR') < 0);
++  assert.ok(compareBy('number', '', '3') > 0);
++});
++
++test('문자열을 표로: 나누기 방법', () => {
++  assert.deepEqual(splitLine('a\tb   c d', 'auto'), ['a', 'b', 'c d']);
++  assert.deepEqual(splitLine('a,b,,c', 'comma'), ['a', 'b', '', 'c']);
++  assert.deepEqual(splitLine('a,b', 'comma', '', true), ['a,', 'b']);
++  assert.deepEqual(splitLine('가한나글다', 'chars', '한글'), ['가', '나', '다']);
++  assert.deepEqual(splitLine('가한글나', 'string', '한글'), ['가', '나']);
++  assert.deepEqual(textToGrid(['a,b,c', 'd'], 'comma'), [['a', 'b', 'c'], ['d', '', '']]);
++});
++
++test('표를 문자열로', () => {
++  assert.deepEqual(gridToLines([['a', 'b'], ['c', 'd\ne']], 'tab'), ['a\tb', 'c\td e']);
++  assert.deepEqual(gridToLines([['a', 'b']], 'custom', ' | '), ['a | b']);
++});
