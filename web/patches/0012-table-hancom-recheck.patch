@@ -1,0 +1,1126 @@
+diff --git a/rhwp-studio/src/command/commands/cell-number-format.ts b/rhwp-studio/src/command/commands/cell-number-format.ts
+new file mode 100644
+index 000000000..8f6548aee
+--- /dev/null
++++ b/rhwp-studio/src/command/commands/cell-number-format.ts
+@@ -0,0 +1,90 @@
++/**
++ * 표 셀 숫자 모양: 자릿점(1,000 단위 쉼표) 넣기/빼기, 소수 자리 늘리기/줄이기.
++ *
++ * [OpenHWP] 원래는 커서가 있는 셀 하나에만 적용했다. 한컴처럼 F5 셀 블록이면 고른 셀 모두에
++ * 적용하고, 한 번의 ⌘Z 로 되돌린다. 숫자 바꾸는 규칙(아래 순수 함수)은 원래 코드 그대로다.
++ * 자릿점은 블록 안 첫 숫자 셀에 쉼표가 있으면 모두 빼고, 없으면 모두 넣는다(셀마다 뒤섞이지 않게).
++ */
++import type { CommandServices } from '../types';
++import { selectedBlockOtherCells } from '../../engine/cell-block-props.ts';
++
++const group = (intPart: string) => intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
++
++/** 쉼표 넣기/빼기. withCommas 를 주면 그 방향으로만 */
++export function thousandSep(text: string, withCommas?: boolean): string | null {
++  const trimmed = text.trim();
++  if (!trimmed) return null;
++  const m = trimmed.replace(/,/g, '').match(/^([+-]?)(\d+)(\.?\d*)$/);
++  if (!m) return null;
++  const [, sign, intPart, decPart] = m;
++  const add = withCommas ?? !trimmed.includes(',');
++  return sign + (add ? group(intPart) : intPart) + decPart;
++}
++
++export function decimalAdd(text: string): string | null {
++  const trimmed = text.trim();
++  const m = trimmed.replace(/,/g, '').match(/^([+-]?)(\d+)(\.(\d*))?$/);
++  if (!m) return null;
++  const [, sign, intPart, , decimals] = m;
++  const fmtInt = trimmed.includes(',') ? group(intPart) : intPart;
++  return sign + fmtInt + '.' + (decimals ?? '') + '0';
++}
++
++export function decimalRemove(text: string): string | null {
++  const trimmed = text.trim();
++  const m = trimmed.replace(/,/g, '').match(/^([+-]?)(\d+)\.(\d+)$/);
++  if (!m) return null;
++  const [, sign, intPart, decimals] = m;
++  const fmtInt = trimmed.includes(',') ? group(intPart) : intPart;
++  const nd = decimals.slice(0, -1);
++  return nd ? sign + fmtInt + '.' + nd : sign + fmtInt;
++}
++
++type Kind = 'thousand' | 'decimalAdd' | 'decimalRemove';
++
++/** 커서 셀(또는 셀 블록 전체)의 숫자 모양을 바꾼다 */
++export function runCellNumberFormat(services: CommandServices, kind: Kind): void {
++  const ih = services.getInputHandler();
++  if (!ih) return;
++  const pos = ih.getCursorPosition();
++  if (pos.parentParaIndex === undefined || pos.controlIndex === undefined || pos.cellIndex === undefined) return;
++  if ((pos.cellPath?.length ?? 0) > 1) return;
++  const sec = pos.sectionIndex, ppi = pos.parentParaIndex, ci = pos.controlIndex;
++  const reader = services.wasm;
++  const inBlock = ih.isInCellSelectionMode?.() === true;
++  const targets = inBlock
++    ? [pos.cellIndex, ...selectedBlockOtherCells(ih, reader, { sec, ppi, ci, cellPath: pos.cellPath }, pos.cellIndex)].sort((a, b) => a - b)
++    : [pos.cellIndex];
++  const cpiOf = (cei: number) => (inBlock || cei !== pos.cellIndex ? 0 : pos.cellParaIndex ?? 0);
++  try {
++    const read = (cei: number) => {
++      const cpi = cpiOf(cei);
++      const len = reader.getCellParagraphLength(sec, ppi, ci, cei, cpi);
++      return { cei, cpi, len, text: len > 0 ? reader.getTextInCell(sec, ppi, ci, cei, cpi, 0, len) : '' };
++    };
++    const cells = targets.map(read).filter((c) => c.len > 0);
++    let withCommas: boolean | undefined;
++    if (kind === 'thousand' && inBlock) {
++      const first = cells.find((c) => thousandSep(c.text) !== null);
++      if (first) withCommas = !first.text.includes(',');
++    }
++    const fn = kind === 'thousand' ? (s: string) => thousandSep(s, withCommas) : kind === 'decimalAdd' ? decimalAdd : decimalRemove;
++    const edits = cells.map((c) => ({ ...c, result: fn(c.text) })).filter((c) => c.result !== null && c.result !== c.text);
++    if (!edits.length) return;
++    // [#2344] delete+insert 를 하나의 snapshot 으로 원자화한다(셀 여러 개여도 ⌘Z 한 번)
++    ih.executeOperation({
++      kind: 'snapshot',
++      operationType: 'cellNumberFormat',
++      operation: (wasm) => {
++        for (const e of edits) {
++          wasm.deleteTextInCell(sec, ppi, ci, e.cei, e.cpi, 0, e.len);
++          wasm.insertTextInCell(sec, ppi, ci, e.cei, e.cpi, 0, e.result!);
++        }
++        return pos;
++      },
++    });
++    if (inBlock) (ih as unknown as { updateCellSelection?: () => void }).updateCellSelection?.();
++  } catch (err) {
++    console.warn(`[table:${kind}] 숫자 모양 바꾸기 실패:`, err);
++  }
++}
+diff --git a/rhwp-studio/src/command/commands/table.ts b/rhwp-studio/src/command/commands/table.ts
+index a7796daca..9a99c286b 100644
+--- a/rhwp-studio/src/command/commands/table.ts
++++ b/rhwp-studio/src/command/commands/table.ts
+@@ -1,4 +1,6 @@
+ import type { CommandDef, CommandServices, EditorContext } from '../types';
++import { runCellNumberFormat } from './cell-number-format.ts';
++import { selectedBlockOtherCells } from '../../engine/cell-block-props.ts';
+ import { TableCellPropsDialog } from '@/ui/table-cell-props-dialog';
+ import { TableCreateDialog } from '@/ui/table-create-dialog';
+ import type { TableCreateOptions } from '@/ui/table-create-dialog';
+@@ -395,6 +397,14 @@ export const tableCommands: CommandDef[] = [
+                 })
+               : wasm.createTable(pos.sectionIndex, pos.paragraphIndex, pos.charOffset, rows, cols);
+             if (result.ok) {
++              // [OpenHWP] 한컴은 새 표가 쪽을 넘으면 자동으로 나눈다(도움말 "여러 쪽 지원").
++              // 엔진 기본값은 '나누지 않음'이라 긴 표가 쪽 밖으로 잘려 보이지 않았다 → '셀 단위로 나눔'.
++              try {
++                const tp = wasm.getTableProperties(pos.sectionIndex, result.paraIdx, result.controlIdx);
++                if (tp.pageBreak === 0 && !tp.treatAsChar) {
++                  wasm.setTableProperties(pos.sectionIndex, result.paraIdx, result.controlIdx, { pageBreak: 1 });
++                }
++              } catch { /* 속성 조회 실패 시 엔진 기본값 유지 */ }
+               return {
+                 sectionIndex: pos.sectionIndex,
+                 paragraphIndex: 0,
+@@ -437,7 +447,9 @@ export const tableCommands: CommandDef[] = [
+       const pos = ih.getCursorPosition();
+       if (pos.parentParaIndex === undefined || pos.controlIndex === undefined || pos.cellIndex === undefined) return;
+       const tableCtx = { sec: pos.sectionIndex, ppi: pos.parentParaIndex, ci: pos.controlIndex, cellPath: pos.cellPath };
+-      const dialog = new TableCellPropsDialog(services.wasm, services.eventBus, tableCtx, pos.cellIndex, 'cell', services);
++      const others = selectedBlockOtherCells(ih, services.wasm, tableCtx, pos.cellIndex);
++      const range = ih.isInCellSelectionMode?.() ? ih.getSelectedCellRange?.() ?? null : null;
++      const dialog = new TableCellPropsDialog(services.wasm, services.eventBus, tableCtx, pos.cellIndex, 'cell', services, others, range);
+       dialog.show();
+     },
+   },
+@@ -1045,142 +1057,18 @@ export const tableCommands: CommandDef[] = [
+     id: 'table:thousand-sep',
+     label: t('command.table.thousandSep.label'),
+     canExecute: inTable,
+-    execute(services) {
+-      const ih = services.getInputHandler();
+-      if (!ih) return;
+-      const pos = ih.getCursorPosition();
+-      if (pos.parentParaIndex === undefined || pos.controlIndex === undefined || pos.cellIndex === undefined) return;
+-      if (isNestedPath(pos.cellPath)) return;
+-      const sec = pos.sectionIndex, ppi = pos.parentParaIndex, ci = pos.controlIndex, cei = pos.cellIndex;
+-      const cpi = pos.cellParaIndex ?? 0;
+-      try {
+-        const len = services.wasm.getCellParagraphLength(sec, ppi, ci, cei, cpi);
+-        if (len <= 0) return;
+-        const text = services.wasm.getTextInCell(sec, ppi, ci, cei, cpi, 0, len);
+-        const trimmed = text.trim();
+-        if (!trimmed) return;
+-        const stripped = trimmed.replace(/,/g, '');
+-        const numMatch = stripped.match(/^([+-]?)(\d+)(\.?\d*)$/);
+-        if (!numMatch) return;
+-        const [, sign, intPart, decPart] = numMatch;
+-        let result: string;
+-        if (trimmed.includes(',')) {
+-          result = sign + intPart + decPart;
+-        } else {
+-          const formatted = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+-          result = sign + formatted + decPart;
+-        }
+-        if (result === text) return;
+-        // [#2344] delete+insert 를 하나의 snapshot 으로 원자화해 라우팅 — 미기록 시 셀 문자
+-        // 수가 바뀌어 후속 undo 오프셋이 오염되고 텍스트가 손상된다("1234567"→쉼표→Ctrl+Z="67").
+-        // 라우터가 refresh 하므로 수동 document-changed emit 은 제거.
+-        // [Task #2370] 종전에는 여기를 safeTableOp 으로 한 겹 더 감쌌으나, 이 문장이 바깥
+-        // try 의 마지막이라 바깥 catch 는 도달할 수 없었다. 관측 차이는 로그뿐이고 바깥
+-        // catch 의 메시지가 더 구체적이므로 한 겹만 남긴다.
+-        ih.executeOperation({
+-          kind: 'snapshot',
+-          operationType: 'cellNumberFormat',
+-          operation: (wasm) => {
+-            wasm.deleteTextInCell(sec, ppi, ci, cei, cpi, 0, len);
+-            wasm.insertTextInCell(sec, ppi, ci, cei, cpi, 0, result);
+-            return pos;
+-          },
+-        });
+-      } catch (err) {
+-        console.warn('[table:thousand-sep] 구분 쉼표 변환 실패:', err);
+-      }
+-    },
++    execute(services) { runCellNumberFormat(services, 'thousand'); },
+   },
+   {
+     id: 'table:decimal-add',
+     label: t('command.table.decimalAdd.label'),
+     canExecute: inTable,
+-    execute(services) {
+-      const ih = services.getInputHandler();
+-      if (!ih) return;
+-      const pos = ih.getCursorPosition();
+-      if (pos.parentParaIndex === undefined || pos.controlIndex === undefined || pos.cellIndex === undefined) return;
+-      if (isNestedPath(pos.cellPath)) return;
+-      const sec = pos.sectionIndex, ppi = pos.parentParaIndex, ci = pos.controlIndex, cei = pos.cellIndex;
+-      const cpi = pos.cellParaIndex ?? 0;
+-      try {
+-        const len = services.wasm.getCellParagraphLength(sec, ppi, ci, cei, cpi);
+-        if (len <= 0) return;
+-        const text = services.wasm.getTextInCell(sec, ppi, ci, cei, cpi, 0, len);
+-        const trimmed = text.trim();
+-        const raw = trimmed.replace(/,/g, '');
+-        const match = raw.match(/^([+-]?)(\d+)(\.(\d*))?$/);
+-        if (!match) return;
+-        const [, sign, intPart, , decimals] = match;
+-        const newDecimals = (decimals ?? '') + '0';
+-        const hasCommas = trimmed.includes(',');
+-        const fmtInt = hasCommas ? intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',') : intPart;
+-        const result = sign + fmtInt + '.' + newDecimals;
+-        if (result === text) return;
+-        // [#2344] delete+insert 를 하나의 snapshot 으로 원자화해 라우팅 — 미기록 시 셀 문자
+-        // 수가 바뀌어 후속 undo 오프셋이 오염되고 텍스트가 손상된다("1234567"→쉼표→Ctrl+Z="67").
+-        // 라우터가 refresh 하므로 수동 document-changed emit 은 제거.
+-        // [Task #2370] 종전에는 여기를 safeTableOp 으로 한 겹 더 감쌌으나, 이 문장이 바깥
+-        // try 의 마지막이라 바깥 catch 는 도달할 수 없었다. 관측 차이는 로그뿐이고 바깥
+-        // catch 의 메시지가 더 구체적이므로 한 겹만 남긴다.
+-        ih.executeOperation({
+-          kind: 'snapshot',
+-          operationType: 'cellNumberFormat',
+-          operation: (wasm) => {
+-            wasm.deleteTextInCell(sec, ppi, ci, cei, cpi, 0, len);
+-            wasm.insertTextInCell(sec, ppi, ci, cei, cpi, 0, result);
+-            return pos;
+-          },
+-        });
+-      } catch (err) {
+-        console.warn('[table:decimal-add] 자릿점 넣기 실패:', err);
+-      }
+-    },
++    execute(services) { runCellNumberFormat(services, 'decimalAdd'); },
+   },
+   {
+     id: 'table:decimal-remove',
+     label: t('command.table.decimalRemove.label'),
+     canExecute: inTable,
+-    execute(services) {
+-      const ih = services.getInputHandler();
+-      if (!ih) return;
+-      const pos = ih.getCursorPosition();
+-      if (pos.parentParaIndex === undefined || pos.controlIndex === undefined || pos.cellIndex === undefined) return;
+-      if (isNestedPath(pos.cellPath)) return;
+-      const sec = pos.sectionIndex, ppi = pos.parentParaIndex, ci = pos.controlIndex, cei = pos.cellIndex;
+-      const cpi = pos.cellParaIndex ?? 0;
+-      try {
+-        const len = services.wasm.getCellParagraphLength(sec, ppi, ci, cei, cpi);
+-        if (len <= 0) return;
+-        const text = services.wasm.getTextInCell(sec, ppi, ci, cei, cpi, 0, len);
+-        const trimmed = text.trim();
+-        const raw = trimmed.replace(/,/g, '');
+-        const match = raw.match(/^([+-]?)(\d+)\.(\d+)$/);
+-        if (!match) return;
+-        const [, sign, intPart, decimals] = match;
+-        const hasCommas = trimmed.includes(',');
+-        const fmtInt = hasCommas ? intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',') : intPart;
+-        const newDecimals = decimals.slice(0, -1);
+-        const result = newDecimals ? sign + fmtInt + '.' + newDecimals : sign + fmtInt;
+-        if (result === text) return;
+-        // [#2344] delete+insert 를 하나의 snapshot 으로 원자화해 라우팅 — 미기록 시 셀 문자
+-        // 수가 바뀌어 후속 undo 오프셋이 오염되고 텍스트가 손상된다("1234567"→쉼표→Ctrl+Z="67").
+-        // 라우터가 refresh 하므로 수동 document-changed emit 은 제거.
+-        // [Task #2370] 종전에는 여기를 safeTableOp 으로 한 겹 더 감쌌으나, 이 문장이 바깥
+-        // try 의 마지막이라 바깥 catch 는 도달할 수 없었다. 관측 차이는 로그뿐이고 바깥
+-        // catch 의 메시지가 더 구체적이므로 한 겹만 남긴다.
+-        ih.executeOperation({
+-          kind: 'snapshot',
+-          operationType: 'cellNumberFormat',
+-          operation: (wasm) => {
+-            wasm.deleteTextInCell(sec, ppi, ci, cei, cpi, 0, len);
+-            wasm.insertTextInCell(sec, ppi, ci, cei, cpi, 0, result);
+-            return pos;
+-          },
+-        });
+-      } catch (err) {
+-        console.warn('[table:decimal-remove] 자릿점 빼기 실패:', err);
+-      }
+-    },
++    execute(services) { runCellNumberFormat(services, 'decimalRemove'); },
+   },
+ ];
+diff --git a/rhwp-studio/src/engine/cell-block-props.ts b/rhwp-studio/src/engine/cell-block-props.ts
+new file mode 100644
+index 000000000..1ccc9fa5b
+--- /dev/null
++++ b/rhwp-studio/src/engine/cell-block-props.ts
+@@ -0,0 +1,102 @@
++/**
++ * 셀 블록 전체에 셀 속성 적용 (OpenHWP).
++ *
++ * 한컴: F5 로 여러 셀을 고른 뒤 표/셀 속성(P)에서 크기·안 여백·세로 정렬·한 줄로 입력·제목 셀·
++ * 셀 보호를 바꾸면 고른 셀 모두에 적용된다. 원래 rhwp 는 커서가 있던 셀 하나에만 적용했다.
++ *
++ * 다른 셀들에는 사용자가 대화상자에서 **바꾼 값만** 넣는다. 그래서 각 셀이 원래 갖고 있던
++ * 다른 속성(셀마다 다른 안 여백 등)은 그대로 남는다. 필드 이름은 셀마다 달라야 하므로 넘기지 않는다.
++ */
++
++type Range = { startRow: number; startCol: number; endRow: number; endCol: number };
++type CellPos = { idx: number; row: number; col: number };
++
++/** 블록 범위 안에 왼쪽 위가 들어오는 셀 번호들 (기준 셀 제외) */
++export function blockCellIndices(cells: CellPos[], range: Range, primaryIdx: number): number[] {
++  return cells
++    .filter((c) => c.idx !== primaryIdx
++      && c.row >= range.startRow && c.row <= range.endRow
++      && c.col >= range.startCol && c.col <= range.endCol)
++    .map((c) => c.idx);
++}
++
++const NOT_SHARED = new Set(['fieldName']);
++
++/** 대화상자를 열 때 값(before)과 달라진 항목만 골라낸다 */
++export function changedCellProps(before: Record<string, unknown>, next: Record<string, unknown>): Record<string, unknown> {
++  const out: Record<string, unknown> = {};
++  for (const [k, v] of Object.entries(next)) {
++    if (NOT_SHARED.has(k)) continue;
++    if (JSON.stringify(before[k]) !== JSON.stringify(v)) out[k] = v;
++  }
++  // 안 여백 값을 넣었으면 '안 여백 지정'도 함께 넘겨야 값이 쓰인다
++  if (['paddingLeft', 'paddingRight', 'paddingTop', 'paddingBottom'].some((k) => k in out) && 'applyInnerMargin' in next) {
++    out.applyInnerMargin = next.applyInnerMargin;
++  }
++  // 크기는 둘 중 하나만 바뀌어도 '셀 크기 적용'으로 둘 다 넣은 것이다
++  if (('width' in out || 'height' in out) && 'width' in next) { out.width = next.width; out.height = next.height; }
++  return out;
++}
++
++/** 지금 셀 블록의 다른 셀 번호들. 블록이 아니거나 중첩 표면 빈 배열 */
++export function selectedBlockOtherCells(ih: any, wasm: any, ctx: { sec: number; ppi: number; ci: number; cellPath?: unknown[] }, primaryIdx: number): number[] {
++  if (!ih?.isInCellSelectionMode?.() || (ctx.cellPath?.length ?? 0) > 1) return [];
++  const range = ih.getSelectedCellRange?.();
++  if (!range) return [];
++  const dim = wasm.getTableDimensions(ctx.sec, ctx.ppi, ctx.ci);
++  const cells: CellPos[] = [];
++  for (let i = 0; i < dim.cellCount; i++) {
++    const a = wasm.getCellInfo(ctx.sec, ctx.ppi, ctx.ci, i);
++    cells.push({ idx: i, row: a.row, col: a.col });
++  }
++  return blockCellIndices(cells, range, primaryIdx);
++}
++
++type SizeCell = { idx: number; row: number; col: number; rs: number; cs: number; w: number; h: number };
++
++/**
++ * 한컴 '셀 크기 적용': 너비는 고른 셀이 속한 **칸 전체**, 높이는 **줄 전체**에 똑같이 넣는다
++ * (도움말 "현재 셀이 속한 줄 전체의 높이와 칸 전체 너비가 똑같은 너비와 높이를 갖습니다").
++ * 합친 셀은 걸친 칸·줄의 새 크기를 더한 값으로 맞춰 표 격자가 어긋나지 않게 한다.
++ */
++export function rowColSizeUpdates(
++  cells: SizeCell[], sel: Range, width: number | undefined, height: number | undefined,
++): { idx: number; width?: number; height?: number }[] {
++  const colW = new Map<number, number>(); const rowH = new Map<number, number>();
++  for (const c of cells) {
++    if (c.cs === 1 && !colW.has(c.col)) colW.set(c.col, c.w);
++    if (c.rs === 1 && !rowH.has(c.row)) rowH.set(c.row, c.h);
++  }
++  const inCols = (c: number) => c >= sel.startCol && c <= sel.endCol;
++  const inRows = (r: number) => r >= sel.startRow && r <= sel.endRow;
++  const span = (from: number, n: number, map: Map<number, number>, hit: (i: number) => boolean, v: number, own: number) => {
++    let sum = 0;
++    for (let i = from; i < from + n; i++) {
++      const base = map.get(i);
++      if (base === undefined) return own; // 그 칸 단독 셀이 없으면 원래 크기 유지
++      sum += hit(i) ? v : base;
++    }
++    return sum;
++  };
++  const out: { idx: number; width?: number; height?: number }[] = [];
++  for (const c of cells) {
++    const u: { idx: number; width?: number; height?: number } = { idx: c.idx };
++    let touch = false;
++    if (width !== undefined && [...Array(c.cs).keys()].some((k) => inCols(c.col + k))) { u.width = span(c.col, c.cs, colW, inCols, width, c.w); touch = true; }
++    if (height !== undefined && [...Array(c.rs).keys()].some((k) => inRows(c.row + k))) { u.height = span(c.row, c.rs, rowH, inRows, height, c.h); touch = true; }
++    if (touch) out.push(u);
++  }
++  return out;
++}
++
++/** 표의 모든 셀 위치·크기 */
++export function tableSizeCells(wasm: any, sec: number, ppi: number, ci: number): SizeCell[] {
++  const dim = wasm.getTableDimensions(sec, ppi, ci);
++  const out: SizeCell[] = [];
++  for (let i = 0; i < dim.cellCount; i++) {
++    const a = wasm.getCellInfo(sec, ppi, ci, i);
++    const p = wasm.getCellProperties(sec, ppi, ci, i);
++    out.push({ idx: i, row: a.row, col: a.col, rs: a.rowSpan, cs: a.colSpan, w: p.width, h: p.height });
++  }
++  return out;
++}
+diff --git a/rhwp-studio/src/engine/command.ts b/rhwp-studio/src/engine/command.ts
+index 248bd2330..e3e1af0eb 100644
+--- a/rhwp-studio/src/engine/command.ts
++++ b/rhwp-studio/src/engine/command.ts
+@@ -2575,7 +2575,8 @@ export class SetSectionPropsCommand implements EditCommand {
+ 
+ /** [#5959] 셀 테두리/배경 적용 대상 — 다이얼로그가 범위를 데이터로 고정해 넘긴다. */
+ export type CellBorderFillTarget =
+-  | { kind: 'cells'; cellIdxes: number[] }
++  /** sides: [OpenHWP] 셀마다 칠할 면(바깥쪽·안쪽 프리셋). 없으면 props.borderPaintSides 를 모두에 쓴다 */
++  | { kind: 'cells'; cellIdxes: number[]; sides?: Record<number, boolean[]> }
+   | { kind: 'zone'; range: { startRow: number; startCol: number; endRow: number; endCol: number } };
+ 
+ interface CellBorderFillUndoState {
+@@ -2694,14 +2695,21 @@ export class SetCellBorderFillCommand implements EditCommand {
+         // 셀 수만큼 setCellProperties 를 호출하므로 재페이지네이션을 묶는다(#4118).
+         wasm.runInBatch(() => {
+           for (const cellIdx of target.cellIdxes) {
++            let props = cellProps;
++            if (target.sides) {
++              const mask = target.sides[cellIdx] ?? [false, false, false, false];
++              props = { ...this.props, borderPaintSides: mask };
++              ['borderLeft', 'borderRight', 'borderTop', 'borderBottom'].forEach((key, i) => { if (!mask[i]) delete props[key]; });
++              delete props.borderFillId;
++            }
+             const r = nested
+               ? wasm.setCellPropertiesByPath(
+                   this.sec, this.ppi, this.cellPath!, cellIdx,
+-                  cellProps as Partial<CellProperties>,
++                  props as Partial<CellProperties>,
+                 )
+               : wasm.setCellProperties(
+                   this.sec, this.ppi, this.ci, cellIdx,
+-                  cellProps as Partial<CellProperties>,
++                  props as Partial<CellProperties>,
+                 );
+             mutated = true;
+             if (r.borderPaintUndoId != null) {
+diff --git a/rhwp-studio/src/engine/hancom-table-actions.ts b/rhwp-studio/src/engine/hancom-table-actions.ts
+index 857dc377e..0a93c3c91 100644
+--- a/rhwp-studio/src/engine/hancom-table-actions.ts
++++ b/rhwp-studio/src/engine/hancom-table-actions.ts
+@@ -123,6 +123,15 @@ function moveCell(ih: any, dr: number, dc: number): void {
+   ih.updateCaret();
+ }
+ 
++/** 블록 없이 커서 셀 크기 조절(Ctrl+Alt+방향키): 잠깐 셀 블록으로 잡아 같은 규칙으로 바꾸고 편집 상태로 돌아간다. */
++function resizeCellHere(ih: any, key: ArrowKey): void {
++  if (!ih.cursor.enterCellSelectionMode()) return;
++  resizeCell(ih, key);
++  ih.cursor.exitCellSelectionMode();
++  ih.cellSelectionRenderer?.clear();
++  ih.updateCaret();
++}
++
+ function extendMode(ih: any): void {
+   if (!ih.cursor.enterCellSelectionMode()) return;
+   ih.cursor.advanceCellSelectionPhase();
+@@ -197,6 +206,7 @@ export function runHancomTableAction(this: any, action: TableKeyAction): void {
+     switch (action.kind) {
+       case 'command': runCommand(this, action.id, action.tab); break;
+       case 'resize-cell': resizeCell(this, action.key); break;
++      case 'resize-cell-here': resizeCellHere(this, action.key); break;
+       case 'extend-block': extendBlock(this, action.dr, action.dc); break;
+       case 'equalize': equalize(this, action.axis); break;
+       case 'select-line': selectLine(this, action.axis); break;
+diff --git a/rhwp-studio/src/engine/hancom-table-keys.ts b/rhwp-studio/src/engine/hancom-table-keys.ts
+index 4539df808..fa3fd618b 100644
+--- a/rhwp-studio/src/engine/hancom-table-keys.ts
++++ b/rhwp-studio/src/engine/hancom-table-keys.ts
+@@ -22,6 +22,7 @@ export type TableKeyContext = {
+ export type TableKeyAction =
+   | { kind: 'command'; id: string; tab?: string }
+   | { kind: 'resize-cell'; key: ArrowKey }
++  | { kind: 'resize-cell-here'; key: ArrowKey }
+   | { kind: 'extend-block'; dr: number; dc: number }
+   | { kind: 'equalize'; axis: 'width' | 'height' }
+   | { kind: 'move-cell'; dr: number; dc: number }
+@@ -98,6 +99,10 @@ function resolveCellBlock(e: KeyInput): TableKeyAction | null {
+ }
+ 
+ function resolveInCell(e: KeyInput): TableKeyAction | null {
++  // 한컴 "셀 블록": Ctrl+Alt+방향키 = 블록 없이 커서가 있는 셀의 크기 조절
++  if (ARROWS.has(e.key) && e.altKey && e.ctrlKey && !e.metaKey && !e.shiftKey) {
++    return { kind: 'resize-cell-here', key: e.key as ArrowKey };
++  }
+   if (ARROWS.has(e.key) && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+     return { kind: 'move-cell', ...arrowDelta(e.key as ArrowKey) };
+   }
+diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
+index 45c7007b5..08864ffb4 100755
+--- a/rhwp-studio/src/engine/input-handler-keyboard.ts
++++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
+@@ -1293,6 +1293,14 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+   // ─── F3 선택 영역 확장 (#220) ──────────────────────────
+   if (e.key === 'F3') {
+     e.preventDefault();
++    // [OpenHWP] 셀 블록(F5)에서 F3 은 한컴처럼 블록 넓히기 상태로 바꾼다(이어서 방향키로 넓힘).
++    if (this.cursor.isInCellSelectionMode()) {
++      if (!this.cursor.isProtectedCellSelectionMode() && this.cursor.getCellSelectionPhase() === 1) {
++        this.cursor.advanceCellSelectionPhase();
++        this.updateCellSelection();
++      }
++      return;
++    }
+     if (!this.cursor.isInBlockSelectionMode()) {
+       this.cursor.enterBlockSelectionMode();
+     }
+@@ -1537,6 +1545,16 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+       }
+       return;
+     }
++    // [OpenHWP] 셀 블록에서 글자·문단 서식 단축키(⌘B/⌘I/⌘U, 정렬, 글자 크기 등)와 블록 계산식
++    // (Ctrl+Shift+A 평균·P 곱)은 블록을 풀지 않고 고른 셀에 적용한다(한컴). 종전에는 블록이 먼저 풀렸다.
++    if (e.ctrlKey || e.metaKey) {
++      const fmtId = matchShortcut(e, defaultShortcuts);
++      if (fmtId && (fmtId.startsWith('format:') || fmtId.startsWith('table:block-'))) {
++        e.preventDefault();
++        this.dispatcher?.dispatch(fmtId);
++        return;
++      }
++    }
+     // 그 외 키 → 셀 선택 모드 종료 후 기존 처리로 넘김
+     this.cursor.exitCellSelectionMode();
+     this.cellSelectionRenderer?.clear();
+diff --git a/rhwp-studio/src/engine/input-handler-text.ts b/rhwp-studio/src/engine/input-handler-text.ts
+index 2967e62ed..2e4e98209 100644
+--- a/rhwp-studio/src/engine/input-handler-text.ts
++++ b/rhwp-studio/src/engine/input-handler-text.ts
+@@ -570,6 +570,13 @@ export function getTextAt(this: any, pos: DocumentPosition, count: number): stri
+ export function onInput(this: any, e?: InputEvent): void {
+   if (!this.active) return;
+ 
++  // [OpenHWP] 보호 셀을 고른 상태에서는 글자(한글 조합 포함)가 들어가지 않는다(한컴 '셀 보호').
++  if (this.cursor.isProtectedCellSelectionMode?.()) {
++    e?.preventDefault();
++    this.textarea.value = '';
++    return;
++  }
++
+   if (this._cellBlockLetterImeGuard?.consume('input', this.textarea.value)) {
+     e?.preventDefault();
+     clearCellBlockLetterImeFollowup.call(this);
+diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
+index 9c2d500ea..35b730007 100644
+--- a/rhwp-studio/src/engine/input-handler.ts
++++ b/rhwp-studio/src/engine/input-handler.ts
+@@ -1,4 +1,5 @@
+ import { executeFormButton, applyFormActionPlan } from './input-handler-form-action';
++import { guardProtectedCellCaret } from './protected-cell-guard.ts';
+ import { assertFormActionsEnabled } from '../core/form-action-policy.ts';
+ import type { FormActionPlan } from '../../../rhwp-shared/forms/action-runtime';
+ import { CommandErrorBoundary, type CommandErrorV1 } from '../core/command-error';
+@@ -2110,6 +2111,7 @@ export class InputHandler {
+   /** 특수 키 처리 (Backspace, Enter, 화살표, Ctrl+Z/Y) */
+   private onKeyDown(e: KeyboardEvent): void {
+     _keyboard.onKeyDown.call(this, e);
++    guardProtectedCellCaret(this);
+   }
+ 
+   /**
+diff --git a/rhwp-studio/src/engine/protected-cell-guard.ts b/rhwp-studio/src/engine/protected-cell-guard.ts
+new file mode 100644
+index 000000000..930e1b2b0
+--- /dev/null
++++ b/rhwp-studio/src/engine/protected-cell-guard.ts
+@@ -0,0 +1,24 @@
++/**
++ * [OpenHWP] 보호 셀에 키보드로 들어가도 글이 써지지 않게 한다.
++ *
++ * 한컴 '셀 보호'는 그 셀 내용을 고칠 수 없게 한다. rhwp 는 마우스로 누를 때만 보호 셀을
++ * 셀 선택 상태로 바꾸고, Tab·방향키로 들어가면 보통 커서가 생겨 글이 그대로 써졌다.
++ * 키 처리 뒤 커서가 보호 셀 안에 있으면 마우스와 같은 '보호 셀 선택' 상태로 바꾼다.
++ */
++export function guardProtectedCellCaret(ih: any): void {
++  if (ih.isFormMode?.()) return;
++  const c = ih.cursor;
++  if (!c?.isInCell?.() || c.isInCellSelectionMode?.() || c.isInTableObjectSelection?.()) return;
++  const pos = c.getPosition();
++  if (pos.parentParaIndex === undefined || pos.controlIndex === undefined || pos.cellIndex === undefined) return;
++  if ((pos.cellPath?.length ?? 0) > 1) return;
++  let prot = false;
++  try { prot = ih.wasm.getCellProperties(pos.sectionIndex, pos.parentParaIndex, pos.controlIndex, pos.cellIndex).cellProtect === true; } catch { return; }
++  if (!prot) return;
++  c.clearSelection?.();
++  if (!c.enterCellSelectionMode('protected')) return;
++  ih.caret?.hide?.();
++  ih.selectionRenderer?.clear?.();
++  ih.updateCellSelection();
++  ih.eventBus?.emit('command-state-changed');
++}
+diff --git a/rhwp-studio/src/ui/border-line-extra.ts b/rhwp-studio/src/ui/border-line-extra.ts
+new file mode 100644
+index 000000000..dafc17c2e
+--- /dev/null
++++ b/rhwp-studio/src/ui/border-line-extra.ts
+@@ -0,0 +1,89 @@
++/**
++ * [OpenHWP] 셀 테두리 선 종류·굵기 보강.
++ *
++ * 한컴 [셀 테두리/배경]·[표/셀 속성-테두리]는 굵기 0.1~5.0mm(16단계)와 원형 점선·이중 실선 계열·
++ * 물결선을 고를 수 있다. rhwp 대화상자는 0.4mm 까지, 선 종류는 일곱 가지만 있어 굵은 테두리를
++ * 줄 수 없었고, 0.5mm 이상 테두리가 있는 셀을 열면 굵기 칸이 비어 다시 적용할 때 값이 깨졌다.
++ * 엔진 렌더러는 아래 종류(7·9~13)를 이미 그린다.
++ */
++
++/** HWP 테두리 굵기 번호(0~15) 순서의 표시값 */
++export const BORDER_WIDTH_LABELS = [
++  '0.1mm', '0.12mm', '0.15mm', '0.2mm', '0.25mm', '0.3mm', '0.4mm', '0.5mm',
++  '0.6mm', '0.7mm', '1.0mm', '1.5mm', '2.0mm', '3.0mm', '4.0mm', '5.0mm',
++];
++
++const NS = 'http://www.w3.org/2000/svg';
++
++type Stroke = { y: number; w: number; dash?: string; cap?: string };
++type ExtraDef = { type: number; title: string; lines?: Stroke[]; wave?: number[] };
++
++/** 기존 격자에 없는 HWP 선 종류 */
++export const EXTRA_LINE_TYPES: ExtraDef[] = [
++  { type: 7, title: '원형 점선', lines: [{ y: 5, w: 2, dash: '0.1,3', cap: 'round' }] },
++  { type: 9, title: '가는/굵은 이중선', lines: [{ y: 2.5, w: 0.8 }, { y: 6.5, w: 2.2 }] },
++  { type: 10, title: '굵은/가는 이중선', lines: [{ y: 3, w: 2.2 }, { y: 7.5, w: 0.8 }] },
++  { type: 11, title: '가는/굵은/가는 삼중선', lines: [{ y: 1.5, w: 0.7 }, { y: 5, w: 2 }, { y: 8.5, w: 0.7 }] },
++  { type: 12, title: '물결선', wave: [5] },
++  { type: 13, title: '이중 물결선', wave: [3, 7] },
++];
++
++function sample(def: ExtraDef, stroke: string): SVGSVGElement {
++  const svg = document.createElementNS(NS, 'svg');
++  svg.setAttribute('viewBox', '0 0 48 10');
++  for (const s of def.lines ?? []) {
++    const l = document.createElementNS(NS, 'line');
++    l.setAttribute('x1', '0'); l.setAttribute('x2', '48');
++    l.setAttribute('y1', String(s.y)); l.setAttribute('y2', String(s.y));
++    l.setAttribute('stroke', stroke); l.setAttribute('stroke-width', String(s.w));
++    if (s.dash) l.setAttribute('stroke-dasharray', s.dash);
++    if (s.cap) l.setAttribute('stroke-linecap', s.cap);
++    svg.appendChild(l);
++  }
++  for (const y of def.wave ?? []) {
++    const p = document.createElementNS(NS, 'polyline');
++    const pts: string[] = [];
++    for (let x = 0; x <= 48; x += 3) pts.push(`${x},${y + (x / 3 % 2 === 0 ? -1.5 : 1.5)}`);
++    p.setAttribute('points', pts.join(' '));
++    p.setAttribute('fill', 'none'); p.setAttribute('stroke', stroke); p.setAttribute('stroke-width', '1');
++    svg.appendChild(p);
++  }
++  return svg;
++}
++
++/** 굵기 select 를 16단계로 채운다 (value = HWP 굵기 번호) */
++export function fillBorderWidthOptions(select: HTMLSelectElement): void {
++  select.replaceChildren();
++  BORDER_WIDTH_LABELS.forEach((text, i) => {
++    const opt = document.createElement('option');
++    opt.value = String(i); opt.textContent = text;
++    select.appendChild(opt);
++  });
++}
++
++/**
++ * 선 종류 격자 끝에 추가 종류를 붙인다. 누르면 onPick(type) — 기존 항목과 같은 active 처리를 한다.
++ * 모든 항목에 data-line-type 을 달아 문서 값과 격자를 맞출 때 쓴다.
++ */
++export function appendExtraLineTypes(grid: HTMLElement, stroke: string, onPick: (type: number) => void): void {
++  for (const def of EXTRA_LINE_TYPES) {
++    const item = document.createElement('div');
++    item.className = 'tcp-line-type-item';
++    item.dataset.lineType = String(def.type);
++    item.title = def.title;
++    item.appendChild(sample(def, stroke));
++    item.addEventListener('click', () => {
++      grid.querySelectorAll('.tcp-line-type-item').forEach((el) => el.classList.remove('active'));
++      item.classList.add('active');
++      onPick(def.type);
++    });
++    grid.appendChild(item);
++  }
++}
++
++/** 격자에서 type 에 맞는 항목만 active 로 */
++export function markLineType(grid: HTMLElement, type: number): void {
++  grid.querySelectorAll<HTMLElement>('.tcp-line-type-item').forEach((el) => {
++    el.classList.toggle('active', el.dataset.lineType === String(type));
++  });
++}
+diff --git a/rhwp-studio/src/ui/border-preset-sides.ts b/rhwp-studio/src/ui/border-preset-sides.ts
+new file mode 100644
+index 000000000..9c2173470
+--- /dev/null
++++ b/rhwp-studio/src/ui/border-preset-sides.ts
+@@ -0,0 +1,25 @@
++/**
++ * [OpenHWP] 셀 테두리 '모두/바깥쪽/안쪽' 프리셋을 셀마다 칠할 면으로 바꾼다.
++ *
++ * 한컴 [셀 테두리/배경]에서 바깥쪽은 고른 범위의 바깥 둘레만, 안쪽은 범위 안의 셀 사이 선만 바꾼다.
++ * rhwp 는 바깥쪽이 '모두'와 같고 안쪽은 아무 일도 하지 않았다.
++ */
++export type BorderPreset = 'all' | 'outer' | 'inner';
++export type SideRange = { startRow: number; startCol: number; endRow: number; endCol: number };
++export type SideCell = { idx: number; row: number; col: number; rowSpan: number; colSpan: number };
++
++/** 셀 번호 → [왼, 오른, 위, 아래] 칠할 면. 칠할 면이 없는 셀도 넣는다(배경 등 다른 속성은 바뀐다). */
++export function presetPaintSides(cells: SideCell[], range: SideRange, preset: BorderPreset): Record<number, boolean[]> {
++  const out: Record<number, boolean[]> = {};
++  for (const c of cells) {
++    const edge = [
++      c.col === range.startCol,
++      c.col + c.colSpan - 1 === range.endCol,
++      c.row === range.startRow,
++      c.row + c.rowSpan - 1 === range.endRow,
++    ];
++    const sides = preset === 'all' ? [true, true, true, true] : preset === 'outer' ? edge : edge.map((e) => !e);
++    out[c.idx] = sides;
++  }
++  return out;
++}
+diff --git a/rhwp-studio/src/ui/cell-border-bg-dialog.ts b/rhwp-studio/src/ui/cell-border-bg-dialog.ts
+index 26b7106ac..82aa8c7bf 100644
+--- a/rhwp-studio/src/ui/cell-border-bg-dialog.ts
++++ b/rhwp-studio/src/ui/cell-border-bg-dialog.ts
+@@ -1,4 +1,6 @@
+ import { ModalDialog } from './dialog';
++import { presetPaintSides, type BorderPreset, type SideRange } from './border-preset-sides.ts';
++import { appendExtraLineTypes, fillBorderWidthOptions, markLineType } from './border-line-extra.ts';
+ import { applyCommandThroughRouter } from './dialog-apply';
+ import { SetCellBorderFillCommand } from '@/engine/command';
+ import type { CellBorderFillTarget } from '@/engine/command';
+@@ -246,6 +248,7 @@ export class CellBorderBgDialog extends ModalDialog {
+     lineTypeDefs.forEach(def => {
+       const item = document.createElement('div');
+       item.className = 'tcp-line-type-item';
++      item.dataset.lineType = String(def.type);
+       if (def.type === 1) item.classList.add('active');
+       if (def.type === 0) {
+         const span = document.createElement('span');
+@@ -282,6 +285,7 @@ export class CellBorderBgDialog extends ModalDialog {
+       });
+       this.borderLineTypeGrid.appendChild(item);
+     });
++    appendExtraLineTypes(this.borderLineTypeGrid, LINE_SAMPLE_STROKE, (type) => { this.borderSelectedLineType = type; });
+     lineSection.appendChild(this.borderLineTypeGrid);
+     frag.appendChild(lineSection);
+ 
+@@ -291,11 +295,7 @@ export class CellBorderBgDialog extends ModalDialog {
+     widthRow.appendChild(this.label(i18nText('dialog.cellBorderBg.label.label')));
+     this.borderWidthSelect = document.createElement('select');
+     this.borderWidthSelect.className = 'dialog-select';
+-    ['0.1mm', '0.12mm', '0.15mm', '0.2mm', '0.25mm', '0.3mm', '0.4mm'].forEach((text, i) => {
+-      const opt = document.createElement('option');
+-      opt.value = String(i); opt.textContent = text;
+-      this.borderWidthSelect.appendChild(opt);
+-    });
++    fillBorderWidthOptions(this.borderWidthSelect);
+     widthRow.appendChild(this.borderWidthSelect);
+     attrSection.appendChild(widthRow);
+ 
+@@ -318,9 +318,9 @@ export class CellBorderBgDialog extends ModalDialog {
+     const presetGroup = document.createElement('div');
+     presetGroup.className = 'dialog-btn-group';
+     const presets = [
+-      { label: i18nText('dialog.cellBorderBg.buildBorderTab.label.xf7473b'), dirs: [0, 1, 2, 3] },
+-      { label: i18nText('dialog.cellBorderBg.buildBorderTab.label.x634f07'), dirs: [0, 1, 2, 3] },
+-      { label: i18nText('dialog.cellBorderBg.buildBorderTab.label.x8eb06a'), dirs: [] as number[] },
++      { label: i18nText('dialog.cellBorderBg.buildBorderTab.label.xf7473b'), dirs: [0, 1, 2, 3], preset: 'all' as BorderPreset },
++      { label: i18nText('dialog.cellBorderBg.buildBorderTab.label.x634f07'), dirs: [0, 1, 2, 3], preset: 'outer' as BorderPreset },
++      { label: i18nText('dialog.cellBorderBg.buildBorderTab.label.x8eb06a'), dirs: [0, 1, 2, 3], preset: 'inner' as BorderPreset },
+     ];
+     presets.forEach(p => {
+       const btn = document.createElement('button');
+@@ -328,6 +328,7 @@ export class CellBorderBgDialog extends ModalDialog {
+       btn.textContent = p.label;
+       btn.addEventListener('click', () => {
+         for (const d of p.dirs) this.applyBorderDir(d);
++        this.borderPreset = p.preset;
+         this.updateBorderPreview();
+       });
+       presetGroup.appendChild(btn);
+@@ -344,7 +345,7 @@ export class CellBorderBgDialog extends ModalDialog {
+       btn.type = 'button';
+       btn.className = `tcp-dir-btn ${cls}`;
+       btn.textContent = text;
+-      btn.addEventListener('click', () => { this.applyBorderDir(dirIdx); this.updateBorderPreview(); });
++      btn.addEventListener('click', () => { this.applyBorderDir(dirIdx); this.borderPreset = null; this.updateBorderPreview(); });
+       return btn;
+     };
+     previewWrap.appendChild(mkDirBtn('O', 'tcp-dir-all', 4));
+@@ -375,6 +376,8 @@ export class CellBorderBgDialog extends ModalDialog {
+   }
+ 
+   private borderPaintSides = [false, false, false, false];
++  /** [OpenHWP] 마지막으로 누른 모두/바깥쪽/안쪽 프리셋(방향 단추를 누르면 해제) */
++  private borderPreset: BorderPreset | null = null;
+   private applyBorderDir(dirIdx: number): void {
+     const val = {
+       type: this.borderSelectedLineType,
+@@ -1006,6 +1009,38 @@ export class CellBorderBgDialog extends ModalDialog {
+     return [...indices];
+   }
+ 
++  /**
++   * [OpenHWP] 바깥쪽·안쪽 프리셋은 셀마다 칠할 면을 정한다. 하나의 셀처럼(B)+바깥쪽은 기존 영역(zone)
++   * 적용이 이미 바깥 둘레만 그리므로 그대로 둔다. 프리셋이 없으면 null.
++   */
++  private presetTarget(scope: string, getDims: () => { rowCount: number; colCount: number }, isNested: boolean): CellBorderFillTarget | null {
++    const preset = this.borderPreset;
++    if ((preset !== 'all' && preset !== 'outer' && preset !== 'inner') || isNested) return null;
++    if (preset === 'all' && this.applyMode === 'each') return null;
++    if (preset === 'outer' && this.applyMode === 'asOne') return null;
++    const { sec, ppi, ci } = this.tableCtx;
++    // 셀 위치·병합은 화면 상자에서 읽는다(쪽에 걸친 셀은 같은 번호가 여러 번 나온다)
++    const info = new Map<number, { row: number; col: number; rowSpan: number; colSpan: number }>();
++    for (const b of this.wasm.getTableCellBboxes(sec, ppi, ci)) if (!info.has(b.cellIdx)) info.set(b.cellIdx, b);
++    let range: SideRange;
++    if (scope === 'all') {
++      const d = getDims();
++      range = { startRow: 0, startCol: 0, endRow: d.rowCount - 1, endCol: d.colCount - 1 };
++    } else if (this.selectionRange) {
++      range = this.selectionRange;
++    } else {
++      const a = info.get(this.cellIdx);
++      if (!a) return null;
++      range = { startRow: a.row, startCol: a.col, endRow: a.row + a.rowSpan - 1, endCol: a.col + a.colSpan - 1 };
++    }
++    const idxes = scope === 'all'
++      ? [...info.keys()]
++      : this.selectionRange ? this.selectedCellIndicesForRange(this.selectionRange) : [this.cellIdx];
++    const cells = idxes.flatMap((idx) => { const a = info.get(idx); return a ? [{ idx, row: a.row, col: a.col, rowSpan: a.rowSpan, colSpan: a.colSpan }] : []; });
++    const sides = presetPaintSides(cells, range, preset);
++    return { kind: 'cells', cellIdxes: idxes, sides };
++  }
++
+   protected onConfirm(): void {
+     const { sec, ppi, ci } = this.tableCtx;
+     this.normalizeDiagonalExclusive();
+@@ -1052,6 +1087,8 @@ export class CellBorderBgDialog extends ModalDialog {
+       : this.wasm.getTableDimensions(sec, ppi, ci);
+     // [#5959] 적용 대상을 데이터로 고정한다 — 커맨드 execute 가 다시 읽지 않는다.
+     const buildTargets = (): CellBorderFillTarget => {
++      const presetTarget = this.presetTarget(scope, getDims, isNested);
++      if (presetTarget) return presetTarget;
+       if (this.applyMode === 'asOne') {
+         if (scope === 'all') {
+           const dims = getDims();
+@@ -1096,10 +1133,17 @@ export class CellBorderBgDialog extends ModalDialog {
+       // 셀 수만큼 setCellProperties 를 호출하므로 재페이지네이션을 묶는다(#4118).
+       this.wasm.runInBatch(() => {
+         for (const cellIdx of t.cellIdxes) {
++          let props: Record<string, unknown> = newProps;
++          if (t.sides) {
++            const mask = t.sides[cellIdx] ?? [false, false, false, false];
++            props = { ...newProps, borderPaintSides: mask };
++            ['borderLeft', 'borderRight', 'borderTop', 'borderBottom'].forEach((key, i) => { if (!mask[i]) delete props[key]; });
++            delete props.borderFillId;
++          }
+           if (isNested) {
+-            this.wasm.setCellPropertiesByPath(sec, ppi, cellPath!, cellIdx, newProps as Partial<CellProperties>);
++            this.wasm.setCellPropertiesByPath(sec, ppi, cellPath!, cellIdx, props as Partial<CellProperties>);
+           } else {
+-            this.wasm.setCellProperties(sec, ppi, ci, cellIdx, newProps as Partial<CellProperties>);
++            this.wasm.setCellProperties(sec, ppi, ci, cellIdx, props as Partial<CellProperties>);
+           }
+         }
+       });
+diff --git a/rhwp-studio/src/ui/table-cell-props-dialog.ts b/rhwp-studio/src/ui/table-cell-props-dialog.ts
+index f4d0be7c2..d33fdd1fc 100644
+--- a/rhwp-studio/src/ui/table-cell-props-dialog.ts
++++ b/rhwp-studio/src/ui/table-cell-props-dialog.ts
+@@ -1,4 +1,6 @@
+ import { ModalDialog } from './dialog';
++import { appendExtraLineTypes, fillBorderWidthOptions, markLineType } from './border-line-extra.ts';
++import { changedCellProps, rowColSizeUpdates, tableSizeCells } from '../engine/cell-block-props.ts';
+ import { appendSvgMarkup } from './dom-utils';
+ import type { WasmBridge } from '@/core/wasm-bridge';
+ import type { CellPathEntry, CellProperties, TableProperties } from '@/core/types';
+@@ -138,6 +140,9 @@ export class TableCellPropsDialog extends ModalDialog {
+     cellIdx: number,
+     mode: 'table' | 'cell' = 'cell',
+     services?: CommandServices,
++    /** [OpenHWP] 셀 블록의 나머지 셀들 — 바꾼 셀 속성을 이 셀들에도 넣는다 */
++    private blockOtherCells: number[] = [],
++    private blockRange: { startRow: number; startCol: number; endRow: number; endCol: number } | null = null,
+   ) {
+     super(i18nText('dialog.tableCellProps.mmToHwp16.title'), 480);
+     this.wasm = wasm;
+@@ -827,6 +832,7 @@ export class TableCellPropsDialog extends ModalDialog {
+     lineTypeDefs.forEach(def => {
+       const item = document.createElement('div');
+       item.className = 'tcp-line-type-item';
++      item.dataset.lineType = String(def.type);
+       if (def.type === 1) item.classList.add('active');
+       if (def.type === 0) {
+         const span = document.createElement('span');
+@@ -866,6 +872,7 @@ export class TableCellPropsDialog extends ModalDialog {
+       });
+       this.borderLineTypeGrid.appendChild(item);
+     });
++    appendExtraLineTypes(this.borderLineTypeGrid, LINE_SAMPLE_STROKE, (type) => { this.borderSelectedLineType = type; });
+     lineSection.appendChild(this.borderLineTypeGrid);
+     frag.appendChild(lineSection);
+ 
+@@ -875,12 +882,7 @@ export class TableCellPropsDialog extends ModalDialog {
+     widthRow.appendChild(this.label(i18nText('dialog.tableCellProps.label.label.x4482fe')));
+     this.borderWidthSelect = document.createElement('select');
+     this.borderWidthSelect.className = 'dialog-select';
+-    const widths = ['0.1mm', '0.12mm', '0.15mm', '0.2mm', '0.25mm', '0.3mm', '0.4mm'];
+-    widths.forEach((text, i) => {
+-      const opt = document.createElement('option');
+-      opt.value = String(i); opt.textContent = text;
+-      this.borderWidthSelect.appendChild(opt);
+-    });
++    fillBorderWidthOptions(this.borderWidthSelect);
+     widthRow.appendChild(this.borderWidthSelect);
+     attrSection.appendChild(widthRow);
+ 
+@@ -1100,10 +1102,7 @@ export class TableCellPropsDialog extends ModalDialog {
+       this.borderSelectedLineType = rep.type;
+       this.borderWidthSelect.value = String(rep.width);
+       this.borderColorInput.value = rep.color;
+-      this.borderLineTypeGrid.querySelectorAll('.tcp-line-type-item').forEach((el, idx) => {
+-        const lineTypeDefs = [0, 1, 2, 3, 4, 5, 6, 8];
+-        el.classList.toggle('active', lineTypeDefs[idx] === rep.type);
+-      });
++      markLineType(this.borderLineTypeGrid, rep.type);
+     }
+     this.updateBorderPreview();
+   }
+@@ -1475,7 +1474,26 @@ export class TableCellPropsDialog extends ModalDialog {
+         this.wasm.setCellPropertiesByPath(sec, ppi, cellPath!, this.cellIdx, newCellProps as Partial<CellProperties>);
+         this.wasm.setTablePropertiesByPath(sec, ppi, cellPath!, newTableProps as Partial<TableProperties>);
+       } else {
++        // [OpenHWP] 셀 크기는 한컴처럼 그 칸 전체(너비)·줄 전체(높이)에 넣는다
++        const sizeW = newCellProps.width as number | undefined;
++        const sizeH = newCellProps.height as number | undefined;
++        delete newCellProps.width; delete newCellProps.height;
+         this.wasm.setCellProperties(sec, ppi, ci, this.cellIdx, newCellProps as Partial<CellProperties>);
++        if (sizeW !== undefined || sizeH !== undefined) {
++          const all = tableSizeCells(this.wasm, sec, ppi, ci);
++          const me = all.find((c) => c.idx === this.cellIdx)!;
++          const range = this.blockRange ?? { startRow: me.row, startCol: me.col, endRow: me.row + me.rs - 1, endCol: me.col + me.cs - 1 };
++          for (const u of rowColSizeUpdates(all, range, sizeW, sizeH)) {
++            const { idx, ...size } = u;
++            this.wasm.setCellProperties(sec, ppi, ci, idx, size as Partial<CellProperties>);
++          }
++        }
++        if (this.blockOtherCells.length) {
++          const shared = changedCellProps(this.cellProps as unknown as Record<string, unknown>, newCellProps);
++          if (Object.keys(shared).length) {
++            for (const idx of this.blockOtherCells) this.wasm.setCellProperties(sec, ppi, ci, idx, shared as Partial<CellProperties>);
++          }
++        }
+         this.wasm.setTableProperties(sec, ppi, ci, newTableProps as Partial<TableProperties>);
+       }
+     };
+diff --git a/rhwp-studio/tests/mutation-routing-guard.test.ts b/rhwp-studio/tests/mutation-routing-guard.test.ts
+index fddad56f8..928e5c8c7 100644
+--- a/rhwp-studio/tests/mutation-routing-guard.test.ts
++++ b/rhwp-studio/tests/mutation-routing-guard.test.ts
+@@ -246,7 +246,8 @@ const BASELINE: Readonly<Record<string, number>> = {
+   'src/command/commands/format.ts': 1,
+   'src/command/commands/insert.ts': 16, // -3: z순서 4 호출부를 changeZOrder 헬퍼 1곳으로 합침(#2370 A)
+   'src/command/commands/page.ts': 13,
+-  'src/command/commands/table.ts': 39, // +1 [#8262]: 칸 안 표 만들기 createTableInCellByPath — 본문 생성과 같은 executeOperation snapshot 안 (undo 기록됨) / +1: 블록계산 이관 시 evaluateTableFormula dry-run(write=false, 검증) 추가 / +2: 표 나누기·붙이기(splitTable·mergeTableWithNext) — 둘 다 executeOperation snapshot 으로 라우팅 (undo 기록됨) / +2 [#9146]: 중첩 표 구조·병합·분할·삭제 ByPath 분기 추가(중복 평면 6곳 헬퍼 통합 상쇄, 모두 기존 executeOperation snapshot 내부에서 평면과 배타 실행)
++  'src/command/commands/cell-number-format.ts': 2, // [OpenHWP] 셀 숫자 서식 delete+insert — cellNumberFormat executeOperation snapshot 안 (undo 기록됨)
++  'src/command/commands/table.ts': 34, // [OpenHWP] 셀 숫자 서식 3종을 cell-number-format.ts 로 이관(-6), 새 표 쪽 나눔 기본값 setTableProperties(+1, createTable snapshot 안) / +1 [#8262]: 칸 안 표 만들기 createTableInCellByPath — 본문 생성과 같은 executeOperation snapshot 안 (undo 기록됨) / +1: 블록계산 이관 시 evaluateTableFormula dry-run(write=false, 검증) 추가 / +2: 표 나누기·붙이기(splitTable·mergeTableWithNext) — 둘 다 executeOperation snapshot 으로 라우팅 (undo 기록됨) / +2 [#9146]: 중첩 표 구조·병합·분할·삭제 ByPath 분기 추가(중복 평면 6곳 헬퍼 통합 상쇄, 모두 기존 executeOperation snapshot 내부에서 평면과 배타 실행)
+   'src/ui/bookmark-dialog.ts': 3,
+   'src/ui/cell-border-bg-dialog.ts': 5,
+   'src/ui/chart-data-dialog.ts': 3, // [#4694] dryRun 선검증 1 + snapshot 라우팅 실쓰기 1 + services 미주입 폴백 1
+@@ -264,7 +265,7 @@ const BASELINE: Readonly<Record<string, number>> = {
+   'src/ui/section-settings-dialog.ts': 2,
+   'src/ui/style-dialog.ts': 2, // +1: [#3387] 삭제를 snapshot 으로 라우팅하며 services 미주입 fallback 분기 추가(원장은 표면 수만 세므로 라우팅해도 줄지 않는다)
+   'src/ui/style-edit-dialog.ts': 6,
+-  'src/ui/table-cell-props-dialog.ts': 4, // +2 [#9146]: 중첩 표 setCellPropertiesByPath·setTablePropertiesByPath 분기 (기존 objectProps executeOperation snapshot 내부, 평면 호출과 배타)
++  'src/ui/table-cell-props-dialog.ts': 6, // +2 [OpenHWP]: 셀 블록 다른 셀·줄/칸 전체 크기 setCellProperties (같은 objectProps executeOperation snapshot 안) / +2 [#9146]: 중첩 표 setCellPropertiesByPath·setTablePropertiesByPath 분기 (기존 objectProps executeOperation snapshot 내부, 평면 호출과 배타)
+   'src/ui/toolbar.ts': 4,
+   // engine/input-handler* — 드래그/nudge 등 직접-뮤테이션 최고밀도 영역.
+   'src/engine/input-handler.ts': 39, // +1: 누름틀 제거 이관 시 removeFieldAt 이 양식모드(직접 유지)/일반모드(snapshot) 두 분기로 분리 / +1: Edit 오버레이 커밋이 셀 내부는 setFormValueInCell 로 분기(CheckBox 와 동일 조건 — 기존 flat 호출은 표 컨트롤 슬롯을 가리켜 실패) / +1: 셀 블록 글자 서식이 applyCharFormatInCell 을 executeOperation snapshot 안에서 호출(여러 셀에 걸친 글자 서식 커맨드 부재) / +1: 중첩 셀 블록 글자 서식도 applyCharFormatInCellByPath 를 같은 snapshot 안에서 호출 / +2: 머리말·꼬리말(applyParaFormatInHf)과 각주(applyParaFormatInFootnote) 문단 서식 배선 — 둘 다 snapshot 라우팅 / +2: #4121 HF 범위 치환·부분 글자 서식을 SubmodeSelectionSnapshotCommand 안에서 원자 기록 / +2: #6741 셀 블록 내용 지우기가 deleteRangeInCell·deleteRangeInCellByPath 를 executeOperation snapshot 안에서 호출(선택 칸 전체를 한 엔트리로) / +3: 셀 블록 구조 삭제 deleteTableControl·deleteTableRow·deleteTableColumn 은 deleteCellBlock snapshot 안에서 원자 기록(부분 실패는 throw로 rollback) / +1 [#9146]: 중첩 표 삭제·셀 블록 구조 삭제 ByPath 분기 (모두 기존 executeOperation snapshot 내부, 평면 호출과 배타)
+diff --git a/rhwp-studio/tests/table-block-props.test.ts b/rhwp-studio/tests/table-block-props.test.ts
+new file mode 100644
+index 000000000..bd76eb815
+--- /dev/null
++++ b/rhwp-studio/tests/table-block-props.test.ts
+@@ -0,0 +1,80 @@
++// 셀 블록 속성·셀 크기·테두리 프리셋·숫자 모양 — 한컴 도움말(표/셀 속성: 셀, 셀 테두리/배경) 규칙
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { blockCellIndices, changedCellProps, rowColSizeUpdates } from '../src/engine/cell-block-props.ts';
++import { presetPaintSides } from '../src/ui/border-preset-sides.ts';
++import { thousandSep, decimalAdd, decimalRemove } from '../src/command/commands/cell-number-format.ts';
++import { resolveHancomTableKey } from '../src/engine/hancom-table-keys.ts';
++
++const grid = (rows: number, cols: number, w = 1000, h = 500) => {
++  const out = [];
++  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) out.push({ idx: r * cols + c, row: r, col: c, rs: 1, cs: 1, w, h });
++  return out;
++};
++
++test('블록 셀 번호: 범위 안 셀만, 기준 셀은 빼고', () => {
++  const cells = grid(3, 3).map(({ idx, row, col }) => ({ idx, row, col }));
++  assert.deepEqual(blockCellIndices(cells, { startRow: 0, startCol: 0, endRow: 1, endCol: 1 }, 0), [1, 3, 4]);
++});
++
++test('바뀐 속성만 넘기고 필드 이름은 넘기지 않음, 안 여백은 지정 켜기와 함께', () => {
++  const before = { verticalAlign: 0, paddingLeft: 100, applyInnerMargin: false, fieldName: 'a', width: 10, height: 5 };
++  const next = { verticalAlign: 1, paddingLeft: 200, applyInnerMargin: true, fieldName: 'b', width: 10, height: 6 };
++  assert.deepEqual(changedCellProps(before, next), { verticalAlign: 1, paddingLeft: 200, applyInnerMargin: true, width: 10, height: 6 });
++  assert.deepEqual(changedCellProps(before, { ...before }), {});
++});
++
++test('셀 크기 적용: 너비는 칸 전체, 높이는 줄 전체에', () => {
++  const ups = rowColSizeUpdates(grid(3, 3), { startRow: 1, startCol: 1, endRow: 1, endCol: 1 }, 1500, 800);
++  const byIdx = Object.fromEntries(ups.map((u) => [u.idx, u]));
++  for (const i of [1, 4, 7]) assert.equal(byIdx[i].width, 1500, `칸 1의 셀 ${i}`);
++  for (const i of [3, 4, 5]) assert.equal(byIdx[i].height, 800, `줄 1의 셀 ${i}`);
++  assert.equal(byIdx[0], undefined, '다른 줄·칸 셀은 그대로');
++  assert.equal(byIdx[1].height, undefined);
++});
++
++test('셀 크기 적용: 합친 셀은 걸친 칸의 새 너비 합', () => {
++  const cells = [
++    { idx: 0, row: 0, col: 0, rs: 1, cs: 2, w: 2000, h: 500 },
++    { idx: 1, row: 1, col: 0, rs: 1, cs: 1, w: 1000, h: 500 },
++    { idx: 2, row: 1, col: 1, rs: 1, cs: 1, w: 1000, h: 500 },
++  ];
++  const ups = rowColSizeUpdates(cells, { startRow: 1, startCol: 0, endRow: 1, endCol: 0 }, 1400, undefined);
++  assert.deepEqual(ups.find((u) => u.idx === 0), { idx: 0, width: 2400 });
++  assert.deepEqual(ups.find((u) => u.idx === 1), { idx: 1, width: 1400 });
++  assert.equal(ups.find((u) => u.idx === 2), undefined);
++});
++
++test('테두리 프리셋: 바깥쪽은 블록 둘레, 안쪽은 셀 사이 선만', () => {
++  const cells = grid(2, 2).map(({ idx, row, col }) => ({ idx, row, col, rowSpan: 1, colSpan: 1 }));
++  const range = { startRow: 0, startCol: 0, endRow: 1, endCol: 1 };
++  const outer = presetPaintSides(cells, range, 'outer');
++  assert.deepEqual(outer[0], [true, false, true, false]);
++  assert.deepEqual(outer[3], [false, true, false, true]);
++  const inner = presetPaintSides(cells, range, 'inner');
++  assert.deepEqual(inner[0], [false, true, false, true]);
++  assert.deepEqual(inner[3], [true, false, true, false]);
++  assert.deepEqual(presetPaintSides(cells, range, 'all')[1], [true, true, true, true]);
++});
++
++test('테두리 프리셋: 셀 하나면 안쪽은 칠할 면 없음', () => {
++  const one = [{ idx: 0, row: 0, col: 0, rowSpan: 1, colSpan: 1 }];
++  assert.deepEqual(presetPaintSides(one, { startRow: 0, startCol: 0, endRow: 0, endCol: 0 }, 'inner')[0], [false, false, false, false]);
++});
++
++test('자릿점·소수 자리', () => {
++  assert.equal(thousandSep('1234567'), '1,234,567');
++  assert.equal(thousandSep('1,234'), '1234');
++  assert.equal(thousandSep('1234', true), '1,234');
++  assert.equal(thousandSep('-1234.5'), '-1,234.5');
++  assert.equal(thousandSep('abc'), null);
++  assert.equal(decimalAdd('1,234'), '1,234.0');
++  assert.equal(decimalRemove('3.10'), '3.1');
++  assert.equal(decimalRemove('3.1'), '3');
++});
++
++test('Ctrl+Alt+방향키: 셀 안에서 블록 없이 크기 조절', () => {
++  const ev = { key: 'ArrowRight', code: 'ArrowRight', ctrlKey: true, altKey: true, metaKey: false, shiftKey: false };
++  assert.deepEqual(resolveHancomTableKey(ev, { inCell: true, inCellSelection: false, inTableObject: false, inTextBox: false }), { kind: 'resize-cell-here', key: 'ArrowRight' });
++  assert.deepEqual(resolveHancomTableKey({ ...ev, ctrlKey: false }, { inCell: true, inCellSelection: false, inTableObject: false, inTextBox: false }), { kind: 'move-cell', dr: 0, dc: 1 });
++});
+diff --git a/rhwp-studio/tests/table-props-undo.test.ts b/rhwp-studio/tests/table-props-undo.test.ts
+index 16c71774a..580e0e106 100644
+--- a/rhwp-studio/tests/table-props-undo.test.ts
++++ b/rhwp-studio/tests/table-props-undo.test.ts
+@@ -60,7 +60,7 @@ test('두 다이얼로그 진입점 모두 CommandServices를 전달한다', ()
+   );
+   assert.match(
+     table,
+-    /new TableCellPropsDialog\(services\.wasm, services\.eventBus, tableCtx, pos\.cellIndex, 'cell', services\)/,
++    /new TableCellPropsDialog\(services\.wasm, services\.eventBus, tableCtx, pos\.cellIndex, 'cell', services, others, range\)/,
+     'table:cell-props(셀 커서) 진입점에서 services 전달 필요',
+   );
+   assert.match(
+diff --git a/rhwp-studio/tests/undo-cell-number-format.test.ts b/rhwp-studio/tests/undo-cell-number-format.test.ts
+index 4819a6dab..5e7308779 100644
+--- a/rhwp-studio/tests/undo-cell-number-format.test.ts
++++ b/rhwp-studio/tests/undo-cell-number-format.test.ts
+@@ -12,7 +12,10 @@ import { fileURLToPath } from 'node:url';
+ // 원자화해 라우팅했는지 정적으로 핀한다. 행위 증명(손상 회귀 게이트)은 브라우저 왕복(PR 검증).
+ 
+ const rootDir = dirname(dirname(fileURLToPath(import.meta.url)));
+-const tableSrc = readFileSync(join(rootDir, 'src/command/commands/table.ts'), 'utf8');
++// [OpenHWP] 세 커맨드의 본문은 cell-number-format.ts 의 runCellNumberFormat 하나로 옮겼다(셀 블록 지원).
++const commandSrc = readFileSync(join(rootDir, 'src/command/commands/table.ts'), 'utf8');
++const formatSrc = readFileSync(join(rootDir, 'src/command/commands/cell-number-format.ts'), 'utf8');
++const tableSrc = commandSrc + '\n' + formatSrc;
+ 
+ test('셀 숫자 서식은 deleteTextInCell/insertTextInCell 를 직접 호출하지 않고 라우팅한다', () => {
+   // 미라우팅 흔적: services.wasm.<X>InCell( 직접 호출이 남아있으면 손상 재발.
+@@ -24,8 +27,11 @@ test('셀 숫자 서식은 deleteTextInCell/insertTextInCell 를 직접 호출
+ 
+ test('세 서식 op 는 delete+insert 를 하나의 cellNumberFormat snapshot 으로 원자화한다', () => {
+   // 3개 커맨드(thousand-sep/decimal-add/decimal-remove) 각각 라우팅.
+-  const routed = tableSrc.match(/operationType:\s*'cellNumberFormat'/g) ?? [];
+-  assert.equal(routed.length, 3, `3개 서식 op 가 모두 라우팅돼야 함(현재 ${routed.length})`);
++  const routed = formatSrc.match(/operationType:\s*'cellNumberFormat'/g) ?? [];
++  assert.equal(routed.length, 1, `공용 서식 op 가 snapshot 라우팅돼야 함(현재 ${routed.length})`);
++  for (const kind of ['thousand', 'decimalAdd', 'decimalRemove']) {
++    assert.match(commandSrc, new RegExp(`runCellNumberFormat\\(services, '${kind}'\\)`), `${kind} 가 공용 라우팅 경유`);
++  }
+   // 뮤테이션 자체는 operation 콜백 안의 wasm.<X>InCell( 로 존재.
+   assert.match(tableSrc, /\bwasm\.deleteTextInCell\s*\(/, 'delete 는 operation 콜백에 존재');
+   assert.match(tableSrc, /\bwasm\.insertTextInCell\s*\(/, 'insert 는 operation 콜백에 존재');
+diff --git a/rhwp-studio/tests/undo-no-duplicate-refresh.test.ts b/rhwp-studio/tests/undo-no-duplicate-refresh.test.ts
+index 3ae1f7681..db762d94a 100644
+--- a/rhwp-studio/tests/undo-no-duplicate-refresh.test.ts
++++ b/rhwp-studio/tests/undo-no-duplicate-refresh.test.ts
+@@ -37,19 +37,16 @@ test('누름틀 넣기·고치기는 수동 document-mutated 를 다시 emit 하
+ });
+ 
+ test('셀 숫자 서식 3종은 safeTableOp 을 겹쳐 감싸지 않는다', () => {
++  // [OpenHWP] 세 핸들러는 cell-number-format.ts 의 runCellNumberFormat 한 곳을 쓴다.
+   const table = src('src/command/commands/table.ts');
+-  // 세 핸들러의 executeOperation 은 바깥 try 의 마지막 문장이라 safeTableOp 을 덧대면
+-  // 바깥 catch 가 도달 불가가 된다(관측 차이는 로그 레벨뿐). 한 겹만 남긴다.
+-  const wrapped = [...table.matchAll(/safeTableOp\(\(\) => ih\.executeOperation\(\{\s*\n\s*kind: 'snapshot',\s*\n\s*operationType: 'cellNumberFormat'/g)];
++  const fmt = src('src/command/commands/cell-number-format.ts');
++  // executeOperation 은 바깥 try 의 마지막 문장이라 safeTableOp 을 덧대면 바깥 catch 가 도달 불가가 된다.
++  const wrapped = [...fmt.matchAll(/safeTableOp\(\(\) => ih\.executeOperation\(\{\s*\n\s*kind: 'snapshot',\s*\n\s*operationType: 'cellNumberFormat'/g)];
+   assert.deepEqual(wrapped.map((m) => m[0]), [], 'cellNumberFormat 은 safeTableOp 이중 래핑 금지');
+-  // 라우팅 자체는 유지돼야 한다.
+-  assert.equal(
+-    [...table.matchAll(/operationType: 'cellNumberFormat'/g)].length,
+-    3,
+-    '쉼표·자릿점 넣기·자릿점 빼기 3종이 모두 snapshot 라우팅을 유지해야 함',
+-  );
+-  // 구체적인 실패 메시지를 내는 바깥 catch 는 살아 있어야 한다.
+-  for (const id of ['thousand-sep', 'decimal-add', 'decimal-remove']) {
+-    assert.match(table, new RegExp(`\\[table:${id}\\][^\\n]*실패`), `${id} 의 바깥 catch 로그 유지`);
++  assert.equal([...fmt.matchAll(/operationType: 'cellNumberFormat'/g)].length, 1, '공용 snapshot 라우팅 유지');
++  for (const kind of ['thousand', 'decimalAdd', 'decimalRemove']) {
++    assert.match(table, new RegExp(`runCellNumberFormat\\(services, '${kind}'\\)`), `${kind} 3종 모두 공용 경로`);
+   }
++  // 구체적인 실패 메시지를 내는 바깥 catch 는 살아 있어야 한다.
++  assert.match(fmt, /\[table:\$\{kind\}\][^\n]*실패/, '바깥 catch 로그 유지');
+ });
