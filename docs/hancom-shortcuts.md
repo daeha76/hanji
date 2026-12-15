@@ -137,7 +137,7 @@
 | 입력 | 한자 단어 등록 | Ctrl+Alt+F9 | **기능 자체 없음** | H20·H22·H24 | 미확인 |
 | 입력 | 한자 부수/총획수 | Ctrl+F9 | **기능 자체 없음** | H20·H22·H24 | 미확인 |
 | 입력 | 한자 새김 입력 | Ctrl+Shift+F9 | **기능 자체 없음** | H20·H22·H24 | 미확인 |
-| 입력 | 날짜/시간 문자열 | Ctrl+K,D | **기능 자체 없음** | H20·H22·H24 | ⌃+K,D |
+| 입력 | 날짜/시간 문자열 | Ctrl+K,D | **OpenHWP 구현(패치 0003)** — insert:date-string (형식 고정: 2026년 12월 15일 화요일) | H20·H22·H24 | ⌃+K,D |
 | 입력 | 날짜/시간 코드 | Ctrl+K,C | **기능 자체 없음** | H20·H22·H24 | ⌃+K,C |
 | 입력 | 날짜/시간 형식 | Ctrl+K,F | **기능 자체 없음** | H20·H22·H24 | 미확인 |
 | 입력 | 각주 | Ctrl+N,N | **다른 키로 옮겨짐** — Ctrl+M,N (insert:footnote) | H20·H22·H24 | ⌃+N,N |
@@ -225,15 +225,15 @@
 | 서식(글자) | 보통 모양 [글자를 블록으로 선택한 상태] | Alt+Shift+C | **기능 자체 없음** — 키 충돌: rhwp Alt+Shift+C = 가운데 정렬(재매핑) | H20·H22·H24 | ⌘+⌃+C |
 | 서식(글자) | 다음 글꼴 [글자를 블록으로 선택한 상태] | Alt+Shift+F | **기능 자체 없음** | H20·H22·H24 | ⌘+⌥+F |
 | 서식(글자) | 이전 글꼴 [글자를 블록으로 선택한 상태] | Alt+Shift+G | **기능 자체 없음** | H20·H22·H24 | ⌘+⌥+G |
-| 서식(글자) | 위 첨자/아래 첨자/보통 [글자를 블록으로 선택한 상태] | Ctrl+Alt+A | **기능 자체 없음** | H20·H22·H24 | ⌘+⌥+A |
-| 서식(글자) | 검정 글자색 [글자를 블록으로 선택한 상태] | Ctrl+M,K | **기능 자체 없음** — 글자색 chord 없음. Ctrl+M은 rhwp에서 한컴 Ctrl+N 대체 chord로 점유 | H20·H22·H24 | ⌃+M,K |
-| 서식(글자) | 빨강 글자 색 [글자를 블록으로 선택한 상태] | Ctrl+M,R | **기능 자체 없음** — 글자색 chord 없음. Ctrl+M은 rhwp에서 한컴 Ctrl+N 대체 chord로 점유 | H20·H22·H24 | ⌃+M,R |
-| 서식(글자) | 파랑 글자 색 [글자를 블록으로 선택한 상태] | Ctrl+M,B | **기능 자체 없음** — 글자색 chord 없음. Ctrl+M은 rhwp에서 한컴 Ctrl+N 대체 chord로 점유 | H20·H22·H24 | ⌃+M,B |
-| 서식(글자) | 자주 글자 색 [글자를 블록으로 선택한 상태] | Ctrl+M,D | **기능 자체 없음** — 글자색 chord 없음. Ctrl+M은 rhwp에서 한컴 Ctrl+N 대체 chord로 점유 | H20·H22·H24 | ⌃+M,D |
-| 서식(글자) | 초록 글자 색 [글자를 블록으로 선택한 상태] | Ctrl+M,G | **기능 자체 없음** — 글자색 chord 없음. Ctrl+M은 rhwp에서 한컴 Ctrl+N 대체 chord로 점유 | H20·H22·H24 | ⌃+M,G |
-| 서식(글자) | 노랑 글자 색 [글자를 블록으로 선택한 상태] | Ctrl+M,Y | **기능 자체 없음** — 글자색 chord 없음. Ctrl+M은 rhwp에서 한컴 Ctrl+N 대체 chord로 점유 | H20·H22·H24 | ⌃+M,Y |
-| 서식(글자) | 청록 글자 색 [글자를 블록으로 선택한 상태] | Ctrl+M,C | **기능 자체 없음** — 글자색 chord 없음. Ctrl+M은 rhwp에서 한컴 Ctrl+N 대체 chord로 점유 | H20·H22·H24 | ⌃+M,C |
-| 서식(글자) | 흰색 글자 색 [글자를 블록으로 선택한 상태] | Ctrl+M,W | **기능 자체 없음** — 글자색 chord 없음. Ctrl+M은 rhwp에서 한컴 Ctrl+N 대체 chord로 점유 | H20·H22·H24 | ⌃+M,W |
+| 서식(글자) | 위 첨자/아래 첨자/보통 [글자를 블록으로 선택한 상태] | Ctrl+Alt+A | **OpenHWP 구현(패치 0003)** — format:script-cycle (보통→위→아래→보통) | H20·H22·H24 | ⌘+⌥+A |
+| 서식(글자) | 검정 글자색 [글자를 블록으로 선택한 상태] | Ctrl+M,K | **OpenHWP 구현(패치 0003)** — format:text-color-black (블록 없으면 다음 입력 글자에 적용) | H20·H22·H24 | ⌃+M,K |
+| 서식(글자) | 빨강 글자 색 [글자를 블록으로 선택한 상태] | Ctrl+M,R | **OpenHWP 구현(패치 0003)** — format:text-color-red (블록 없으면 다음 입력 글자에 적용) | H20·H22·H24 | ⌃+M,R |
+| 서식(글자) | 파랑 글자 색 [글자를 블록으로 선택한 상태] | Ctrl+M,B | **OpenHWP 구현(패치 0003)** — format:text-color-blue (블록 없으면 다음 입력 글자에 적용) | H20·H22·H24 | ⌃+M,B |
+| 서식(글자) | 자주 글자 색 [글자를 블록으로 선택한 상태] | Ctrl+M,D | **OpenHWP 구현(패치 0003)** — format:text-color-purple (블록 없으면 다음 입력 글자에 적용) | H20·H22·H24 | ⌃+M,D |
+| 서식(글자) | 초록 글자 색 [글자를 블록으로 선택한 상태] | Ctrl+M,G | **OpenHWP 구현(패치 0003)** — format:text-color-green (블록 없으면 다음 입력 글자에 적용) | H20·H22·H24 | ⌃+M,G |
+| 서식(글자) | 노랑 글자 색 [글자를 블록으로 선택한 상태] | Ctrl+M,Y | **OpenHWP 구현(패치 0003)** — format:text-color-yellow (블록 없으면 다음 입력 글자에 적용) | H20·H22·H24 | ⌃+M,Y |
+| 서식(글자) | 청록 글자 색 [글자를 블록으로 선택한 상태] | Ctrl+M,C | **OpenHWP 구현(패치 0003)** — format:text-color-cyan (블록 없으면 다음 입력 글자에 적용) | H20·H22·H24 | ⌃+M,C |
+| 서식(글자) | 흰색 글자 색 [글자를 블록으로 선택한 상태] | Ctrl+M,W | **OpenHWP 구현(패치 0003)** — format:text-color-white (블록 없으면 다음 입력 글자에 적용) | H20·H22·H24 | ⌃+M,W |
 | 서식(문단) | 빠른 내어쓰기 (두 번째 줄부터 현재 커서 위치에 맞추어 정렬) | Shift+Tab | **그대로 지원** — 본문 Shift+Tab = applyHangingIndentAtCursor | H20·H22·H24 | 미확인 |
 | 서식(문단) | 왼쪽 여백 줄이기 | Ctrl+Alt+F5/Ctrl+Shift+E | **OpenHWP 구현(패치 0002)** — format:margin-left-decrease (1pt) | H20·H22·H24 | ⌃+⌥+fn+F5 |
 | 서식(문단) | 왼쪽 여백 늘이기 | Ctrl+Alt+F6/Ctrl+Shift+G | **OpenHWP 구현(패치 0002)** — format:margin-left-increase (1pt) | H20·H22·H24 | ⌃+⌥+fn+F6 |
@@ -258,7 +258,7 @@
 | 쪽 | 쪽 나누기 | Ctrl+Enter/Ctrl+J | **그대로 지원** — 부분: Ctrl+Enter만. Ctrl+J 없음 (page:break) | H20·H22·H24 | ⌃+Return |
 | 쪽 | 단 나누기 | Ctrl+Shift+Enter | **그대로 지원** | H20·H22·H24 | ⌃+⇧+Return |
 | 쪽 | 단 설정 나누기 | Ctrl+Alt+Enter | **그대로 지원** | H20·H22·H24 | 미확인 |
-| 쪽 | 구역 나누기 | Alt+Shift+Enter | **기능 자체 없음** | H20·H22·H24 | ⌥+⇧+Return |
+| 쪽 | 구역 나누기 | Alt+Shift+Enter | **OpenHWP 구현(패치 0003)** — page:section-break (본문에서만, 코어 splitSection) | H20·H22·H24 | ⌥+⇧+Return |
 | 쪽 | 강제 줄 나누기 | Shift+Enter | **그대로 지원** | H20·H22·H24 | ⇧+Return |
 | 도구 | 맞춤법 | F8 | **기능 자체 없음** | H20·H22·H24 | fn+F8 |
 | 도구 | 한컴 사전 | Shift+F6/F12 | **기능 자체 없음** | H20·H22·H24 | 미확인 |
@@ -299,8 +299,8 @@
 | 표 | 현재 셀 선택(방향키 누르면 셀 블록 이동) [표 내부에 커서를 둔 상태] | F5 | **그대로 지원** | H20·H22·H24 | fn+F5 |
 | 표 | 현재 셀 선택(방향키 누르면 셀 블록 확장) [표 내부에 커서를 둔 상태] | Shift+F5 | **기능 자체 없음** — Shift+F5가 F5와 같게 동작(확장 모드 아님) | H20·H22·H24 | ⇧+F5 |
 | 표 | 셀 단위로 커서 이동 [표 내부에 커서를 둔 상태] | Alt+방향키 | **기능 자체 없음** — Windows에선 Alt+←/→ 무시 처리 | H20·H22·H24 | ⌥+방향 키 |
-| 표 | 줄 추가하기 [표 내부에 커서를 둔 상태] | Ctrl+Enter | **기능 자체 없음** — 키 충돌: rhwp Ctrl+Enter = 쪽 나누기(page:break) | H20·H22·H24 | ⌃+Return |
-| 표 | 줄 지우기 [표 내부에 커서를 둔 상태] | Ctrl+BackSpace | **기능 자체 없음** — 키 충돌: rhwp Ctrl+Backspace = 앞 단어 지우기 | H20·H22·H24 | ⌃+Delete |
+| 표 | 줄 추가하기 [표 내부에 커서를 둔 상태] | Ctrl+Enter | **OpenHWP 구현(패치 0003)** — 표 안에서만 table:insert-row-below, 표 밖은 쪽 나누기 그대로 | H20·H22·H24 | ⌃+Return |
+| 표 | 줄 지우기 [표 내부에 커서를 둔 상태] | Ctrl+BackSpace | **OpenHWP 구현(패치 0003)** — 표 안에서만 table:delete-row, 표 밖은 단어 지우기 그대로 | H20·H22·H24 | ⌃+Delete |
 | 표 | 표 안에서 다른 셀로 이동(정방향) [표 내부에 커서를 둔 상태] | Tab | **그대로 지원** — 마지막 셀 Tab = 줄 자동 추가 | H20·H22·H24 | Tab |
 | 표 | 표 안에서 다른 셀로 이동(역방향) [표 내부에 커서를 둔 상태] | Shift+Tab | **그대로 지원** — 마지막 셀 Tab = 줄 자동 추가 | H20·H22·H24 | ⇧+Tab |
 | 표 | 표 안에 탭 삽입 [표 내부에 커서를 둔 상태] | Ctrl+Tab | **기능 자체 없음** | H20·H22·H24 | 미확인 |
@@ -333,8 +333,8 @@
 | 표 | 편집 모드로 전환 [셀 블록 상태 <F5>] | Enter | **기능 자체 없음** — Enter는 셀 블록 해제 후 문단 나누기로 처리 | H20·H22·H24 | Return |
 | 표 | 표 안에서 다른 셀로 이동(정방향) [셀 블록 상태 <F5>] | Tab | **그대로 지원** — 셀 블록 해제 후 셀 이동 | H20·H22·H24 | Tab |
 | 표 | 표 안에서 다른 셀로 이동(역방향) [셀 블록 상태 <F5>] | Shift+Tab | **그대로 지원** — 셀 블록 해제 후 셀 이동 | H20·H22·H24 | ⇧+Tab |
-| 표 | 줄 추가하기 [셀 블록 상태 <F5>] | Ctrl+Enter | **기능 자체 없음** — 키 충돌: Ctrl+Enter = 쪽 나누기 | H20·H22·H24 | ⌃+Return |
-| 표 | 줄 지우기 [셀 블록 상태 <F5>] | Ctrl+BackSpace | **기능 자체 없음** — 키 충돌: Ctrl+Backspace = 단어 지우기 | H20·H22·H24 | ⌃+Delete |
+| 표 | 줄 추가하기 [셀 블록 상태 <F5>] | Ctrl+Enter | **OpenHWP 구현(패치 0003)** — table:insert-row-below (셀 블록은 풀리고 커서 셀 기준) | H20·H22·H24 | ⌃+Return |
+| 표 | 줄 지우기 [셀 블록 상태 <F5>] | Ctrl+BackSpace | **OpenHWP 구현(패치 0003)** — table:delete-row (셀 블록은 풀리고 커서 셀 기준) | H20·H22·H24 | ⌃+Delete |
 | 표 | 표 빠져나가기 [셀 블록 상태 <F5>] | Shift+Esc | **기능 자체 없음** — Esc는 셀 블록 해제만 | H20·H22·H24 | ⇧+Esc |
 | 표 | 표 안에 표 만들기 [셀 블록 상태 <F5>] | Ctrl+N,T | **커맨드는 있으나 단축키 없음** — table:create | H20·H22·H24 | 미확인 |
 | 표 | 줄/칸 추가하기 [셀 블록 상태 <F5>] | Alt+Insert | **다른 키로 옮겨짐** — Alt+Enter (table:insert-row-col) | H20·H22·H24 | ⌃+I |

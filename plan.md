@@ -286,6 +286,13 @@ cd core && cargo build --release && cd ../app && swift test
 - build.sh: 패치 여러 개를 순서대로 쌓도록 변경(0001 위에 0002)
 - 검증: 단위 테스트 6개 추가, Studio 전체 테스트 전후 비교 새 실패 0, 브라우저 실제 키 입력 점검 `web/tools/hancom-keys-check.mjs` 18/18 통과
 
+3차 적용(묶음 2) — `web/patches/0003-hancom-format-actions.patch`
+- 글자색 8색 Ctrl+M,K/R/B/D/G/Y/C/W (데스크톱에서는 Ctrl+M,K가 검정 글자색. 고치기는 Ctrl+N,K)
+- 위 첨자/아래 첨자/보통 순환 Ctrl+Alt+A, 날짜/시간 문자열 Ctrl+K,D, 구역 나누기 Alt+Shift+Enter(본문에서만)
+- 표 안 Ctrl+Enter 줄 추가·Ctrl+Backspace 줄 지우기 (표 밖은 쪽 나누기·단어 지우기 그대로)
+- 확인 못 한 가정: 글자색은 순색 8색(#000000 #ff0000 #0000ff #ff00ff #00ff00 #ffff00 #00ffff #ffffff), 날짜 형식 「2026년 12월 15일 화요일」 — 한컴 실제 값과 다르면 `engine/hancom-format-actions.ts` 한 곳만 고치면 됨
+- 검증: 단위 테스트 4개 추가, Studio 전체 테스트 전후 새 실패 0, 실제 키 입력 점검 26/26, 구역 나누기 후 HWP·HWPX 저장→다시 열기에서 구역 2개 유지
+
 남은 것
 1. 한글 입력 상태에서 연속 키 두 번째 글자를 누를 때 자모가 본문에 들어가지 않는지 실기 확인
 2. 개체·표·셀 블록 상태의 한 글자 키(G 묶기, U 풀기, L 선, C 배경, P 표 속성, F5 블록의 H/W 등) — 상태별 입력 처리 수정 필요

@@ -173,6 +173,71 @@ await press('Alt+Home');
 cp = await pos();
 check('셀: Alt+Home 셀 문단 처음', cp.parentParaIndex === t.paraIdx && cp.charOffset === 0, JSON.stringify(cp));
 
+// ── 묶음 2 ─────────────────────────────────────────────
+// 9. 표 안 Ctrl+Enter 줄 추가 / Ctrl+Backspace 줄 지우기 (셀 커서 상태 그대로)
+const dims = () => page.evaluate((t) => window.__wasm.getTableDimensions(0, t.paraIdx, t.controlIdx), t);
+const paraCount = () => page.evaluate(() => window.__wasm.getParagraphCount(0));
+const d0 = await dims(); const pc0 = await paraCount();
+await press('Control+Enter');
+const d1 = await dims(); const pc1 = await paraCount();
+check('표: Ctrl+Enter 줄 추가', d1.rowCount === d0.rowCount + 1 && pc1 === pc0, JSON.stringify({ d0: d0.rowCount, d1: d1.rowCount, pc0, pc1 }));
+await press('Control+Backspace');
+const d2 = await dims();
+check('표: Ctrl+Backspace 줄 지우기', d2.rowCount === d0.rowCount, JSON.stringify({ d2: d2.rowCount }));
+
+// 본문 첫 문단으로
+await page.evaluate(() => { const ih = window.__inputHandler; ih.cursor.moveTo({ sectionIndex: 0, paragraphIndex: 0, charOffset: 0 }); ih.updateCaret(); });
+await page.keyboard.type('xyz');
+const charAt = (off) => page.evaluate((off) => window.__wasm.getCharPropertiesAt(0, 0, off), off);
+const selectXyz = async () => { await press('Home'); for (let i = 0; i < 3; i++) await press('Shift+ArrowRight'); };
+
+// 6. 글자색 Ctrl+M,R / Ctrl+M,B / Ctrl+M,K
+await selectXyz();
+await press('Control+m'); await press('r');
+const red = (await charAt(1)).textColor;
+await press('Control+m'); await press('b');
+const blue = (await charAt(1)).textColor;
+await press('Control+m'); await press('k');
+const black = (await charAt(1)).textColor;
+const outside = (await charAt(4)).textColor;
+check('글자색 Ctrl+M,R/B/K', red?.toLowerCase() === '#ff0000' && blue?.toLowerCase() === '#0000ff' && black?.toLowerCase() === '#000000', JSON.stringify({ red, blue, black, outside }));
+
+// 7. 첨자 순환 Ctrl+Alt+A
+const sc = async () => { const c = await charAt(1); return `${c.superscript ? 'sup' : ''}${c.subscript ? 'sub' : ''}` || 'normal'; };
+const seq = [];
+for (let i = 0; i < 3; i++) { await press('Control+Alt+a'); seq.push(await sc()); }
+check('Ctrl+Alt+A 위→아래→보통', seq.join(',') === 'sup,sub,normal', seq.join(','));
+
+// 8. 날짜/시간 문자열 Ctrl+K,D
+await press('End');
+await press('Control+k'); await press('d');
+const today = await page.evaluate(() => { const d = new Date(); const w = '일월화수목금토'[d.getDay()]; return `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 ${w}요일`; });
+const p0 = (await paras())[0];
+check('Ctrl+K,D 날짜 문자열', p0.endsWith(today), JSON.stringify({ p0, today }));
+
+// 10. 구역 나누기 Alt+Shift+Enter (문단 가운데에서)
+await press('Home'); for (let i = 0; i < 3; i++) await press('ArrowRight');
+const pages0 = await page.evaluate(() => window.__wasm.pageCount);
+const secs = () => page.evaluate(() => window.__wasm.doc.getSectionCount());
+const sec0 = await secs();
+await press('Alt+Shift+Enter');
+const sec1 = await secs();
+const pages1 = await page.evaluate(() => window.__wasm.pageCount);
+const c10 = await pos();
+const s0 = await page.evaluate(() => { const w = window.__wasm; return [w.getParagraphCount(0), w.getTextRange(0, 0, 0, w.getParagraphLength(0, 0))]; });
+const s1 = await page.evaluate(() => { const w = window.__wasm; return w.getTextRange(1, 0, 0, Math.min(6, w.getParagraphLength(1, 0))); });
+check('Alt+Shift+Enter 구역 나누기', sec1 === sec0 + 1 && s0[0] === 1 && s0[1] === 'xyz' && s1 === 'aaa202' && pages1 === pages0 + 1 && c10.sectionIndex === 1 && c10.paragraphIndex === 0 && c10.charOffset === 0,
+  JSON.stringify({ sec0, sec1, s0, s1, pages0, pages1, c10 }));
+await press('Control+z');
+check('구역 나누기 되돌리기', (await secs()) === sec0 && (await page.evaluate(() => window.__wasm.pageCount)) === pages0, '');
+await page.evaluate(() => { const ih = window.__inputHandler; ih.cursor.moveTo({ sectionIndex: 0, paragraphIndex: 0, charOffset: 3 }); ih.updateCaret(); });
+
+// 대조: 표 밖 Ctrl+Enter 는 여전히 쪽 나누기
+const pc2 = await paraCount();
+const pgB = await page.evaluate(() => window.__wasm.pageCount);
+await press('Control+Enter');
+check('대조: 표 밖 Ctrl+Enter 쪽 나누기', (await paraCount()) === pc2 + 1 && (await page.evaluate(() => window.__wasm.pageCount)) === pgB + 1, '');
+
 for (const r of results) console.log(r.join(' | '));
 console.log('console errors/warnings:', logs.filter((l) => !/font|글꼴|Font/.test(l)).slice(0, 8));
 await browser.close();
