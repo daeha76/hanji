@@ -1,0 +1,261 @@
+diff --git a/rhwp-studio/src/command/commands/edit.ts b/rhwp-studio/src/command/commands/edit.ts
+index 1f54a501a..773852fcc 100644
+--- a/rhwp-studio/src/command/commands/edit.ts
++++ b/rhwp-studio/src/command/commands/edit.ts
+@@ -43,7 +43,7 @@ export const editCommands: CommandDef[] = [
+     label: t('command.edit.cut.label'),
+     icon: 'icon-cut',
+     shortcutLabel: 'Ctrl+X',
+-    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode && (ctx.hasSelection || ctx.inPictureObjectSelection || ctx.inTableObjectSelection),
++    canExecute: (ctx) => ctx.hasDocument && !ctx.isFormMode && (ctx.hasSelection || ctx.inPictureObjectSelection || ctx.inTableObjectSelection || ctx.inCellSelectionMode),
+     execute(services) {
+       services.getInputHandler()?.performCut();
+     },
+@@ -53,7 +53,7 @@ export const editCommands: CommandDef[] = [
+     label: t('command.edit.copy.label'),
+     icon: 'icon-copy',
+     shortcutLabel: 'Ctrl+C',
+-    canExecute: (ctx) => ctx.hasDocument && (ctx.hasSelection || ctx.inPictureObjectSelection || ctx.inTableObjectSelection),
++    canExecute: (ctx) => ctx.hasDocument && (ctx.hasSelection || ctx.inPictureObjectSelection || ctx.inTableObjectSelection || ctx.inCellSelectionMode),
+     execute(services) {
+       services.getInputHandler()?.performCopy();
+     },
+diff --git a/rhwp-studio/src/engine/cell-block-clipboard.ts b/rhwp-studio/src/engine/cell-block-clipboard.ts
+new file mode 100644
+index 000000000..8109d50bc
+--- /dev/null
++++ b/rhwp-studio/src/engine/cell-block-clipboard.ts
+@@ -0,0 +1,142 @@
++/**
++ * F5 셀 블록 복사·잘라내기·붙이기 (OpenHWP).
++ *
++ * 한컴: 셀 블록에서 ⌘C 하면 고른 셀들이 모양째 복사되고, 다른 셀(블록)에서 ⌘V 하면
++ * 그 셀을 왼쪽 위로 삼아 같은 모양대로 셀마다 내용을 채운다. 표 구조는 바뀌지 않는다.
++ * 원래 rhwp 는 셀 블록 복사를 지원하지 않아 ⌘C 가 아무것도 복사하지 않았다.
++ *
++ * - 복사할 때 셀마다 글(줄바꿈 포함)과 서식 HTML 을 떠 둔다(나중에 원본이 바뀌어도 복사한 내용 그대로).
++ * - 시스템 클립보드에는 탭/줄바꿈으로 나눈 글(TSV)을 함께 넣어 엑셀·메모장에도 붙일 수 있다.
++ * - 붙일 때 시스템 클립보드 글이 이 복사본의 TSV 와 같을 때만 셀 블록 붙이기를 한다(그새 다른 데서
++ *   복사했다면 그쪽을 존중). 표 밖으로 넘치는 셀은 건너뛴다.
++ * - 중첩 표(셀 안의 표)는 아직 지원하지 않는다.
++ */
++
++type Entry = { dr: number; dc: number; text: string; html: string };
++type CellBlockClip = { rows: number; cols: number; entries: Entry[]; tsv: string };
++
++let clip: CellBlockClip | null = null;
++
++type Block = { sec: number; ppi: number; ci: number; cellIndices: number[]; cellPath?: unknown };
++
++function selectedBlock(ih: any): { block: Block; startRow: number; startCol: number; endRow: number; endCol: number } | null {
++  if (!ih.cursor.isInCellSelectionMode?.()) return null;
++  const block: Block | null = ih.getSelectedCellBlock?.() ?? null;
++  const range = ih.cursor.getSelectedCellRange?.();
++  if (!block || !range || block.cellPath || block.cellIndices.length === 0) return null;
++  return { block, ...range };
++}
++
++function cellText(wasm: any, b: Block, cellIdx: number): { text: string; lastPara: number; lastLen: number } {
++  const n = wasm.getCellParagraphCount(b.sec, b.ppi, b.ci, cellIdx);
++  const parts: string[] = [];
++  let lastLen = 0;
++  for (let p = 0; p < n; p++) {
++    lastLen = wasm.getCellParagraphLength(b.sec, b.ppi, b.ci, cellIdx, p);
++    parts.push(lastLen ? wasm.getTextInCell(b.sec, b.ppi, b.ci, cellIdx, p, 0, lastLen) : '');
++  }
++  return { text: parts.join('\n'), lastPara: Math.max(0, n - 1), lastLen };
++}
++
++/** 엑셀과 같은 TSV: 탭·줄바꿈·따옴표가 든 칸은 따옴표로 감싼다 */
++export function toTsv(rows: number, cols: number, entries: Entry[]): string {
++  const at = new Map(entries.map((e) => [`${e.dr}:${e.dc}`, e.text]));
++  const quote = (s: string) => (/[\t\n"]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
++  const lines: string[] = [];
++  for (let r = 0; r < rows; r++) {
++    const row: string[] = [];
++    for (let c = 0; c < cols; c++) row.push(quote(at.get(`${r}:${c}`) ?? ''));
++    lines.push(row.join('\t'));
++  }
++  return lines.join('\n');
++}
++
++/** 셀 블록을 복사한다. 셀 블록이 아니면 false (다른 복사 경로로 넘긴다) */
++export function copyCellBlock(ih: any, e?: ClipboardEvent | null): boolean {
++  const sel = selectedBlock(ih);
++  if (!sel) return false;
++  const { block } = sel;
++  const wasm = ih.wasm;
++  const entries: Entry[] = [];
++  for (const cellIdx of block.cellIndices) {
++    const info = wasm.getCellInfo(block.sec, block.ppi, block.ci, cellIdx);
++    const { text, lastPara, lastLen } = cellText(wasm, block, cellIdx);
++    let html = '';
++    if (text) {
++      try {
++        html = wasm.exportSelectionInCellHtml(block.sec, block.ppi, block.ci, cellIdx, 0, 0, lastPara, lastLen) || '';
++      } catch { html = ''; }
++    }
++    entries.push({ dr: info.row - sel.startRow, dc: info.col - sel.startCol, text, html });
++  }
++  const rows = sel.endRow - sel.startRow + 1;
++  const cols = sel.endCol - sel.startCol + 1;
++  clip = { rows, cols, entries, tsv: toTsv(rows, cols, entries) };
++  if (e?.clipboardData) {
++    e.preventDefault();
++    e.clipboardData.setData('text/plain', clip.tsv);
++  } else {
++    void navigator.clipboard?.writeText?.(clip.tsv).catch(() => {});
++  }
++  return true;
++}
++
++/** 붙일 셀 블록 복사본이 있고, 시스템 클립보드가 그새 바뀌지 않았나 */
++export function canPasteCellBlock(ih: any, systemText: string | null): boolean {
++  if (!clip || !selectedBlock(ih)) return false;
++  return systemText === null || systemText.replace(/\r\n/g, '\n') === clip.tsv;
++}
++
++/** 지금 셀 블록의 왼쪽 위 셀부터 복사본을 셀마다 채운다. 한 번의 ⌘Z 로 되돌린다 */
++export function pasteCellBlock(ih: any): boolean {
++  const sel = selectedBlock(ih);
++  const data = clip;
++  if (!sel || !data) return false;
++  const { block } = sel;
++  const selection = ih.cursor.captureCellSelection?.() ?? null;
++  ih.executeOperation({
++    kind: 'snapshot',
++    operationType: 'pasteCellBlock',
++    operation: (wasm: any) => {
++      const dim = wasm.getTableDimensions(block.sec, block.ppi, block.ci);
++      const cells: { idx: number; row: number; col: number; rs: number; cs: number }[] = [];
++      for (let i = 0; i < dim.cellCount; i++) {
++        const a = wasm.getCellInfo(block.sec, block.ppi, block.ci, i);
++        cells.push({ idx: i, row: a.row, col: a.col, rs: a.rowSpan, cs: a.colSpan });
++      }
++      const done = new Set<number>();
++      for (const e of data.entries) {
++        const r = sel.startRow + e.dr;
++        const c = sel.startCol + e.dc;
++        const target = cells.find((x) => x.row <= r && r < x.row + x.rs && x.col <= c && c < x.col + x.cs);
++        if (!target || done.has(target.idx)) continue;
++        done.add(target.idx);
++        const cur = cellText(wasm, block, target.idx);
++        if (cur.text || cur.lastPara > 0) {
++          wasm.deleteRangeInCell(block.sec, block.ppi, block.ci, target.idx, 0, 0, cur.lastPara, cur.lastLen);
++        }
++        if (!e.text) continue;
++        let ok = false;
++        if (e.html) {
++          try { ok = JSON.parse(wasm.pasteHtmlInCell(block.sec, block.ppi, block.ci, target.idx, 0, 0, e.html)).ok === true; } catch { ok = false; }
++        }
++        if (!ok) {
++          // HTML 이 안 되면 글만: 줄마다 문단을 나눠 넣는다
++          const lines = e.text.split('\n');
++          lines.forEach((line, k) => {
++            if (k > 0) wasm.splitParagraphInCell(block.sec, block.ppi, block.ci, target.idx, k - 1, wasm.getCellParagraphLength(block.sec, block.ppi, block.ci, target.idx, k - 1));
++            if (line) wasm.insertTextInCell(block.sec, block.ppi, block.ci, target.idx, k, 0, line);
++          });
++        }
++      }
++      return ih.cursor.getPosition();
++    },
++    selectionBefore: selection ? { mode: 'cellBlock', state: selection } : null,
++    meta: { actionId: 'edit:paste', domain: 'table', refresh: 'full', dirtyScope: 'document' },
++  });
++  ih.updateCellSelection?.();
++  return true;
++}
++
++/** 시험용: 복사본 비우기 */
++export function resetCellBlockClipboard(): void { clip = null; }
+diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
+index 35ef038d0..45c7007b5 100755
+--- a/rhwp-studio/src/engine/input-handler-keyboard.ts
++++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
+@@ -2,6 +2,7 @@ import { isBodyControl } from './picture-hit-policy';
+ /** input-handler keyboard methods — extracted from InputHandler class */
+ /* eslint-disable @typescript-eslint/no-explicit-any */
+ 
++import { copyCellBlock, canPasteCellBlock, pasteCellBlock } from './cell-block-clipboard.ts';
+ import { InsertTextCommand, InsertLineBreakCommand, InsertTabCommand, SplitParagraphCommand, SplitParagraphInCellCommand, InsertTextInHeaderFooterCommand, SplitParagraphInHeaderFooterCommand, SplitParagraphInFootnoteCommand, DeleteTextInFootnoteCommand, MergeParagraphInFootnoteCommand, cellParaIndexOf } from './command';
+ import { matchShortcut, defaultShortcuts as baseShortcuts } from '@/command/shortcut-map';
+ import { chordMapN, chordMapQ, desktopChordMapK, desktopChordMapM, desktopTableCtrlKeys, isNativeDesktopHost, resolveShortcuts } from '@/command/desktop-shortcuts';
+@@ -1523,6 +1524,19 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+     if (e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Meta') {
+       return;
+     }
++    // [OpenHWP] 셀 블록 ⌘C/⌘X/⌘V: 블록을 풀지 않는다. 복사는 여기서 떠 두고(메뉴·브라우저의
++    // copy 이벤트가 이어서 시스템 클립보드에 TSV 를 넣는다), 붙이기는 paste 이벤트에서 셀마다 채운다.
++    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && ['KeyC', 'KeyX', 'KeyV'].includes(e.code)) {
++      if (e.code === 'KeyC') copyCellBlock(this, null);
++      if (e.code === 'KeyX') {
++        e.preventDefault();
++        if (copyCellBlock(this, null) && !this.cursor.isProtectedCellSelectionMode()) {
++          this.clearSelectedCellBlock();
++          this.updateCellSelection();
++        }
++      }
++      return;
++    }
+     // 그 외 키 → 셀 선택 모드 종료 후 기존 처리로 넘김
+     this.cursor.exitCellSelectionMode();
+     this.cellSelectionRenderer?.clear();
+@@ -2020,6 +2034,7 @@ function copyHeaderFooterSelection(this: any, e: ClipboardEvent): boolean {
+ 
+ export function onCopy(this: any, e: ClipboardEvent): boolean {
+   if (!this.active) return false;
++  if (this.cursor.isInCellSelectionMode?.() && copyCellBlock(this, e)) return true;
+ 
+   if (this.cursor.isInHeaderFooter() && this.getNonEmptyHeaderFooterSelection()) {
+     return copyHeaderFooterSelection.call(this, e);
+@@ -2125,6 +2140,14 @@ export function onCopy(this: any, e: ClipboardEvent): boolean {
+ 
+ export function onCut(this: any, e: ClipboardEvent): void {
+   if (!this.active) return;
++  // [OpenHWP] 셀 블록 잘라내기는 keydown 에서 끝냈다. 메뉴로만 온 cut 은 복사 후 내용 지우기
++  if (this.cursor.isInCellSelectionMode?.()) {
++    if (copyCellBlock(this, e) && !this.cursor.isProtectedCellSelectionMode()) {
++      this.clearSelectedCellBlock();
++      this.updateCellSelection();
++    }
++    return;
++  }
+   if (this.cursor.hasSelection() && this.canDeleteSelectionInFormMode?.() === false) {
+     e.preventDefault();
+     return;
+@@ -2166,6 +2189,8 @@ export function onCut(this: any, e: ClipboardEvent): void {
+ export function onPaste(this: any, e: ClipboardEvent): void {
+   if (!this.active) return;
+   e.preventDefault();
++  // [OpenHWP] 셀 블록에 셀 블록 복사본 붙이기 — 셀마다 채운다(표 구조는 그대로)
++  if (canPasteCellBlock(this, e.clipboardData ? e.clipboardData.getData('text/plain') : null) && pasteCellBlock(this)) return;
+   if (this.cursor.hasSelection() && this.canDeleteSelectionInFormMode?.() === false) return;
+   if (this.isFormMode?.()) return;
+ 
+diff --git a/rhwp-studio/tests/cell-block-clipboard.test.ts b/rhwp-studio/tests/cell-block-clipboard.test.ts
+new file mode 100644
+index 000000000..047e2203a
+--- /dev/null
++++ b/rhwp-studio/tests/cell-block-clipboard.test.ts
+@@ -0,0 +1,21 @@
++// 셀 블록 복사의 시스템 클립보드 글(TSV) 모양 — 엑셀과 같은 규칙
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { toTsv } from '../src/engine/cell-block-clipboard.ts';
++
++test('빈 셀·합친 셀 자리는 빈 칸으로 채운 TSV', () => {
++  const entries = [
++    { dr: 0, dc: 0, text: 'A1', html: '' },
++    { dr: 0, dc: 1, text: 'B1', html: '' },
++    { dr: 1, dc: 1, text: 'B2', html: '' },
++  ];
++  assert.equal(toTsv(2, 2, entries), 'A1\tB1\n\tB2');
++});
++
++test('탭·줄바꿈·따옴표가 든 칸은 따옴표로 감싼다', () => {
++  const entries = [
++    { dr: 0, dc: 0, text: '두\n줄', html: '' },
++    { dr: 0, dc: 1, text: '말 "인용"', html: '' },
++  ];
++  assert.equal(toTsv(1, 2, entries), '"두\n줄"\t"말 ""인용"""');
++});

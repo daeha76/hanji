@@ -29,7 +29,9 @@ OpenHWP — 맥용 HWP/HWPX 편집기. rhwp(MIT) 엔진 + rhwp-studio 에디터 
 | `web/patches/0008-…` | 표 안에서 상태 표시줄에 셀 주소(A1, 블록이면 A1:B3) 표시 (데스크톱 전용) |
 | `web/patches/0009-…` | 셀 하나 크기 조절(⌥+←/→)이 그 선을 쓰는 셀만 움직이게(여러 줄 이웃·끝 칸·선 넘기·폭 0 칸 합치기), 셀 주소는 보이는 칸 기준 |
 | `web/patches/0010-…` | 셀 블록 Shift+방향키 = 블록 넓히기(처음 셀 고정). 예전엔 크기 조절이라 여러 셀을 고르다 표 폭·높이가 바뀌었다. 크기 조절은 ⌥+방향키 |
+| `web/patches/0011-…` | 셀 블록(F5) ⌘C/⌘X/⌘V: 셀 모양대로 복사·잘라내기·붙이기(시스템 클립보드에는 TSV, 그새 다른 글을 복사했으면 그 글을 붙임, 한 번의 ⌘Z). 원래 rhwp 는 셀 블록 복사가 없었다 |
 | `web/tools/table-resize-check.mjs` | 나눈 셀·합친 셀 표에서 셀 하나 크기 조절 무작위 점검 + 되돌리기(실행법은 hancom-keys-check 와 같음) |
+| `web/tools/table-full-check.mjs` | 표 기능 전체 점검 45항목(만들기·이동/입력·높이·셀 블록·크기·줄/칸·합치기/나누기·표 나누기/붙이기·캡션·지우기·속성 창·계산·연속 되돌리기·hwp/hwpx 저장 후 다시 열기). 점검 브라우저는 `--disable-frame-rate-limit` 필수(없으면 이 Mac 에서 화면 갱신이 멈춰 셀 주소 점검 등이 실패) |
 | `app/tools/freeze-check.sh` | 개발용 빌드로 실제 앱 멈춤 재현 점검(숨긴 채·점검 전용 저장소). 자동 저장 중 입력 → 복귀 → 닫기 |
 | `web/tools/hancom-more-check.mjs` | 묶음 3 브라우저 실제 키 점검(실행법은 hancom-keys-check 와 같음) |
 | `web/tools/hancom-keys-check.mjs` | 브라우저 실제 키 입력 점검(실행법은 파일 첫머리) |

@@ -17,7 +17,7 @@ const require = createRequire(path.join(here, '../.vendor/rhwp-0.9.2/rhwp-studio
 const puppeteer = require('puppeteer-core');
 const CHROME = process.env.CHROME
   ?? `${process.env.HOME}/Library/Caches/ms-playwright/chromium-1228/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`;
-const browser = await puppeteer.launch({ headless: true, executablePath: CHROME });
+const browser = await puppeteer.launch({ headless: true, executablePath: CHROME, args: ['--disable-frame-rate-limit'] });
 const page = await browser.newPage();
 await page.setViewport({ width: 1200, height: 900 });
 const press = async (combo) => {
