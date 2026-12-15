@@ -167,6 +167,26 @@ enum FreezeTest {
             _ = try? await webView.evaluateJavaScript("document.querySelectorAll('.modal-overlay .dialog-close').forEach(b => b.click()); 1")
             try? await Task.sleep(for: .milliseconds(500))
             let env = ProcessInfo.processInfo.environment
+            // 끄기 점검: FT_MODE 가 있으면 그 경우만 해 보고 창이 닫히거나 앱이 끝나는지 본다
+            if let mode = env["FT_MODE"] {
+                if mode.contains("dirty") || mode.contains("race") { key("a"); try? await Task.sleep(for: .milliseconds(400)) }
+                log("끄기 점검 \(mode) edited=\(doc.isDocumentEdited)")
+                if mode.contains("race") { doc.autosave(withImplicitCancellability: false) { e in log("자동 저장 끝 error=\(String(describing: e))") } }
+                let t0 = Date()
+                if mode.hasPrefix("quit") {
+                    NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in
+                        let l = String(format: "앱 종료 (%.2fs)", Date().timeIntervalSince(t0)); print(l); fflush(stdout); DiagLog.write("[freeze] " + l)
+                    }
+                    // 실제 ⌘Q 처럼 이벤트 처리 중에 부른다(이 Task 안에서 바로 부르면 메인 큐가 막혀 점검 자체가 멈춘다)
+                    NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
+                } else {
+                    window.performClose(nil)
+                    for _ in 0..<100 where window.isVisible || doc.windowControllers.isEmpty == false { try? await Task.sleep(for: .milliseconds(100)) }
+                    log(String(format: "닫기 판정=%@ (%.2fs)", doc.windowControllers.isEmpty ? "닫음" : "안 닫힘", Date().timeIntervalSince(t0)))
+                    exit(0)
+                }
+                return
+            }
             let right = String(UnicodeScalar(UInt8(0x1D))) // NSRightArrowFunctionKey 대신 쓰는 자리 문자(키 코드가 본체)
             for round in 1...3 {
                 key("a"); try? await Task.sleep(for: .milliseconds(300))

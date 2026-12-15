@@ -55,6 +55,56 @@ final class HwpFileDocument: NSDocument {
 
     override class var autosavesInPlace: Bool { true }
 
+    // MARK: 닫기·끄기 멈춤 방지
+    // 저장은 편집기(WebView)에서 내용을 받아 와야 해서 메인 스레드가 돌아야 끝난다.
+    // 그런데 AppKit 의 닫기 판정은 진행 중인 저장을 메인 스레드를 세운 채 기다린다 → 서로 기다리며 멈췄다.
+    // 그래서 저장이 도는 동안엔 닫기 판정을 미뤘다가, 저장이 끝나면 그때 한다.
+    private var busyActivities = 0
+    private var whenIdleQueue: [() -> Void] = []
+    var isBusySaving: Bool { busyActivities > 0 }
+
+    /// 진행 중인 저장·파일 작업이 모두 끝나면 부른다(없으면 바로)
+    func whenIdle(_ action: @escaping () -> Void) {
+        if busyActivities == 0 { action() } else { whenIdleQueue.append(action) }
+    }
+
+    private func activityEnded() {
+        busyActivities -= 1
+        guard busyActivities == 0 else { return }
+        let queued = whenIdleQueue
+        whenIdleQueue = []
+        queued.forEach { $0() }
+    }
+
+    override func performActivity(withSynchronousWaiting waitSynchronously: Bool,
+                                  using block: @escaping (@escaping () -> Void) -> Void) {
+        busyActivities += 1
+        super.performActivity(withSynchronousWaiting: waitSynchronously) { done in
+            block { done(); DispatchQueue.main.async { self.activityEnded() } }
+        }
+    }
+
+    override func performAsynchronousFileAccess(_ block: @escaping (@escaping () -> Void) -> Void) {
+        busyActivities += 1
+        super.performAsynchronousFileAccess { done in
+            block { done(); DispatchQueue.main.async { self.activityEnded() } }
+        }
+    }
+
+    override func canClose(withDelegate delegate: Any, shouldClose shouldCloseSelector: Selector?,
+                           contextInfo: UnsafeMutableRawPointer?) {
+        guard !isBusySaving else {
+            #if DEBUG
+            DiagLog.write("닫기 판정 미룸: 저장 진행 중")
+            #endif
+            whenIdleQueue.append { [weak self] in
+                self?.canClose(withDelegate: delegate, shouldClose: shouldCloseSelector, contextInfo: contextInfo)
+            }
+            return
+        }
+        super.canClose(withDelegate: delegate, shouldClose: shouldCloseSelector, contextInfo: contextInfo)
+    }
+
     override func makeWindowControllers() {
         let controller = EditorWindowController()
         addWindowController(controller)
