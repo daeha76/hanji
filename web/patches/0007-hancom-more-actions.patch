@@ -1,0 +1,362 @@
+diff --git a/rhwp-studio/src/engine/hancom-more-actions.ts b/rhwp-studio/src/engine/hancom-more-actions.ts
+new file mode 100644
+index 000000000..2f5055bb9
+--- /dev/null
++++ b/rhwp-studio/src/engine/hancom-more-actions.ts
+@@ -0,0 +1,219 @@
++/**
++ * OpenHWP 데스크톱 전용 한컴 동작 (묶음 3).
++ *
++ * - 보통 모양 (한컴 Alt+Shift+C): 진하게·기울임·밑줄·취소선·첨자·외곽선·그림자·양각·음각 해제.
++ *   글꼴·크기·색은 그대로 둔다.
++ * - 다음/이전 글꼴 (한컴 Alt+Shift+F / Alt+Shift+G): 글꼴 목록에서 다음·이전 글꼴로 바꾼다.
++ * - 이전/다음 커서 위치 (한컴 2024 Ctrl+= / Ctrl+Shift+=): 맥에서는 ⌘=가 확대라 ⌃= / ⌃⇧= 로만.
++ * - 문단 위/아래로 이동 (한컴 Alt+Shift+↑/↓): 현재 문단(선택이 있으면 걸친 문단들)을 한 문단씩 옮긴다.
++ *
++ * 계산은 순수 함수로 두고(단위 테스트 대상), 편집기 상태를 바꾸는 부분만 InputHandler 에 붙인다.
++ */
++import type { CharProperties, DocumentPosition } from '../core/types.ts';
++
++export type HancomMoreAction =
++  | { kind: 'normal-shape' }
++  | { kind: 'font-step'; dir: 1 | -1 }
++  | { kind: 'cursor-history'; dir: 'back' | 'forward' }
++  | { kind: 'para-move'; dir: 'up' | 'down' };
++
++type KeyInput = Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>;
++
++/** 키 → 동작. 해당 없으면 null (순수 함수) */
++export function resolveHancomMoreKey(e: KeyInput): HancomMoreAction | null {
++  // 맥 ⌘= 는 확대로 남기고, 실제 Control 키일 때만 커서 위치 이동
++  if (e.ctrlKey && !e.metaKey && !e.altKey && (e.code === 'Equal' || e.key === '=' || e.key === '+')) {
++    return { kind: 'cursor-history', dir: e.shiftKey ? 'forward' : 'back' };
++  }
++  if (!e.altKey || !e.shiftKey || e.ctrlKey || e.metaKey) return null;
++  if (e.key === 'ArrowUp') return { kind: 'para-move', dir: 'up' };
++  if (e.key === 'ArrowDown') return { kind: 'para-move', dir: 'down' };
++  if (e.code === 'KeyC') return { kind: 'normal-shape' };
++  if (e.code === 'KeyF') return { kind: 'font-step', dir: 1 };
++  if (e.code === 'KeyG') return { kind: 'font-step', dir: -1 };
++  return null;
++}
++
++/** 보통 모양으로 되돌릴 속성 */
++export const NORMAL_SHAPE: Partial<CharProperties> = {
++  bold: false,
++  italic: false,
++  underline: false,
++  underlineType: 'None',
++  strikethrough: false,
++  superscript: false,
++  subscript: false,
++  outlineType: 0,
++  shadowType: 0,
++  emboss: false,
++  engrave: false,
++};
++
++/** 목록에서 다음(1)/이전(-1) 글꼴. 목록에 없는 글꼴이면 처음/끝부터. 목록이 비면 null */
++export function stepFontName(list: string[], current: string | undefined, dir: 1 | -1): string | null {
++  if (list.length === 0) return null;
++  const at = current ? list.indexOf(current) : -1;
++  if (at < 0) return dir === 1 ? list[0] : list[list.length - 1];
++  return list[(at + dir + list.length) % list.length];
++}
++
++function containerKey(p: DocumentPosition): string {
++  return JSON.stringify([p.sectionIndex, p.parentParaIndex ?? null, p.controlIndex ?? null, p.cellIndex ?? null,
++    p.cellPath ?? null, (p as any).headerFooter ?? null, (p as any).footnote ?? null]);
++}
++
++/** 기록할 만큼 멀리 옮겼는가: 다른 표·셀·구역으로 가거나, 같은 곳에서 두 문단 이상 */
++export function isCursorJump(from: DocumentPosition, to: DocumentPosition): boolean {
++  if (containerKey(from) !== containerKey(to)) return true;
++  const a = from.cellParaIndex ?? from.paragraphIndex;
++  const b = to.cellParaIndex ?? to.paragraphIndex;
++  return Math.abs(a - b) >= 2;
++}
++
++/** 이전/다음 커서 위치 기록 (브라우저 뒤로/앞으로와 같은 구조) */
++export class CursorHistory {
++  private back: DocumentPosition[] = [];
++  private forward: DocumentPosition[] = [];
++  private readonly limit: number;
++  constructor(limit = 50) { this.limit = limit; }
++
++  /** from 에서 to 로 크게 옮겼으면 from 을 기록한다 */
++  record(from: DocumentPosition, to: DocumentPosition): void {
++    if (!isCursorJump(from, to)) return;
++    this.back.push({ ...from });
++    if (this.back.length > this.limit) this.back.shift();
++    this.forward = [];
++  }
++
++  /** 이전 위치. current 는 다음 위치로 남긴다 */
++  goBack(current: DocumentPosition): DocumentPosition | null {
++    const target = this.back.pop();
++    if (!target) return null;
++    this.forward.push({ ...current });
++    return target;
++  }
++
++  goForward(current: DocumentPosition): DocumentPosition | null {
++    const target = this.forward.pop();
++    if (!target) return null;
++    this.back.push({ ...current });
++    return target;
++  }
++}
++
++/**
++ * 문단 옮기기 계획 (순수 함수). 본문 문단 a..b 를 한 칸 위/아래로.
++ *
++ * 앞 문단 끝의 문단 나눔부터 잘라("\n" + 문단들) 다른 문단 끝에 붙인다. 이렇게 해야 옮긴 문단이
++ * 자기 문단 모양(정렬·여백 등)을 그대로 가진다 — 문단 처음에 붙이면 붙인 자리 문단의 모양을 받는다.
++ * 위: a-1 끝 ~ b 끝을 잘라 a-2 끝에. 아래: 바로 아래 문단 b+1 을 (b 끝 ~ b+1 끝) 잘라 a-1 끝에.
++ * 첫 문단(구역 정의가 든 문단)은 옮기지도, 그 앞에 붙이지도 않는다.
++ */
++export function planParagraphMove(a: number, b: number, count: number, dir: 'up' | 'down'):
++  { cutFrom: number; cutTo: number; pasteAfter: number; shift: number } | null {
++  if (dir === 'up') {
++    if (a < 2) return null;
++    return { cutFrom: a - 1, cutTo: b, pasteAfter: a - 2, shift: -1 };
++  }
++  if (a < 1 || b + 1 >= count) return null;
++  return { cutFrom: b, cutTo: b + 1, pasteAfter: a - 1, shift: 1 };
++}
++
++function moveParagraphs(ih: any, dir: 'up' | 'down'): void {
++  const cursor = ih.cursor;
++  // 본문에서만(표·글상자·머리말·각주 안은 아직 지원하지 않음)
++  if (cursor.isInCell() || cursor.isInTextBox?.() || cursor.isInHeaderFooter() || cursor.isInFootnote()) return;
++  const pos: DocumentPosition = cursor.getPosition();
++  const sel = cursor.hasSelection() ? cursor.getSelection() : null;
++  const a = sel ? Math.min(sel.anchor.paragraphIndex, sel.focus.paragraphIndex) : pos.paragraphIndex;
++  const b = sel ? Math.max(sel.anchor.paragraphIndex, sel.focus.paragraphIndex) : pos.paragraphIndex;
++  const sec = pos.sectionIndex;
++  const plan = planParagraphMove(a, b, ih.wasm.getParagraphCount(sec), dir);
++  if (!plan) return;
++  ih.executeOperation({
++    kind: 'snapshot',
++    operationType: 'hancomParagraphMove',
++    operation: (wasm: any): DocumentPosition => {
++      const end = (i: number) => wasm.getParagraphLength(sec, i);
++      wasm.copySelection(sec, plan.cutFrom, end(plan.cutFrom), plan.cutTo, end(plan.cutTo));
++      wasm.deleteRange(sec, plan.cutFrom, end(plan.cutFrom), plan.cutTo, end(plan.cutTo));
++      wasm.pasteInternal(sec, plan.pasteAfter, end(plan.pasteAfter));
++      return { ...pos, paragraphIndex: pos.paragraphIndex + plan.shift };
++    },
++    meta: { actionId: 'edit:paragraph-move', domain: 'edit', refresh: 'full', dirtyScope: 'document' },
++  });
++  if (sel) {
++    // 선택한 문단들을 옮긴 자리에서 그대로 다시 선택한다
++    const moved = (p: DocumentPosition) => ({ ...p, paragraphIndex: p.paragraphIndex + plan.shift });
++    if (cursor.selectRange(moved(sel.anchor), moved(sel.focus))) ih.updateSelection?.();
++  }
++}
++
++function fontList(): string[] {
++  const select = document.querySelector<HTMLSelectElement>('#font-name');
++  if (!select) return [];
++  const seen = new Set<string>();
++  const out: string[] = [];
++  for (const o of Array.from(select.options)) {
++    const v = o.value.trim();
++    if (v && !seen.has(v)) { seen.add(v); out.push(v); }
++  }
++  return out;
++}
++
++function stepFont(ih: any, dir: 1 | -1): void {
++  const props: CharProperties = ih.getCharPropertiesAtCursor();
++  const current = props.fontFamily ?? props.fontFamilies?.[0];
++  const name = stepFontName(fontList(), current, dir);
++  if (!name) return;
++  const fontId = ih.wasm.findOrCreateFontId(name);
++  if (fontId >= 0) ih.applyCharFormat({ fontId });
++}
++
++/** 커서 위치 기록기: InputHandler 하나에 하나 */
++export function cursorHistoryOf(ih: any): CursorHistory {
++  if (!ih._openhwpCursorHistory) ih._openhwpCursorHistory = new CursorHistory();
++  return ih._openhwpCursorHistory;
++}
++
++/** 키·마우스로 커서가 크게 옮겨졌는지 본다. 이동 전 위치를 받아 다음 틱에 비교한다 */
++export function watchCursorJump(ih: any): void {
++  if (ih._openhwpCursorRestoring) return;
++  let from: DocumentPosition;
++  try { from = ih.cursor.getPosition(); } catch { return; }
++  setTimeout(() => {
++    if (ih._openhwpCursorRestoring) return;
++    try { cursorHistoryOf(ih).record(from, ih.cursor.getPosition()); } catch { /* 문서가 바뀜 */ }
++  }, 0);
++}
++
++function goCursorHistory(ih: any, dir: 'back' | 'forward'): void {
++  const history = cursorHistoryOf(ih);
++  const current: DocumentPosition = ih.cursor.getPosition();
++  const target = dir === 'back' ? history.goBack(current) : history.goForward(current);
++  if (!target) return;
++  ih._openhwpCursorRestoring = true;
++  try {
++    ih.cursor.clearSelection?.();
++    ih.cursor.moveTo(target);
++    ih.updateCaret();
++  } catch {
++    // 그 사이 문서가 바뀌어 위치가 사라졌으면 그 기록만 버린다
++  } finally {
++    setTimeout(() => { ih._openhwpCursorRestoring = false; }, 0);
++  }
++}
++
++/** InputHandler 에 붙여 부른다: runHancomMoreAction.call(inputHandler, action) */
++export function runHancomMoreAction(this: any, action: HancomMoreAction): void {
++  try {
++    switch (action.kind) {
++      case 'normal-shape': this.applyCharFormat(NORMAL_SHAPE); break;
++      case 'font-step': stepFont(this, action.dir); break;
++      case 'cursor-history': goCursorHistory(this, action.dir); break;
++      case 'para-move': moveParagraphs(this, action.dir); break;
++    }
++  } catch (err) {
++    console.warn('[hancom-more] 실패:', action.kind, err);
++  }
++}
+diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
+index b43f6d3d5..35ef038d0 100755
+--- a/rhwp-studio/src/engine/input-handler-keyboard.ts
++++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
+@@ -50,6 +50,7 @@ import { emitHeaderFooterModeChanged } from './header-footer-mode';
+ import { readTableCellInfosByPath, withCellPathTarget } from './cell-block-format';
+ import { resolveHancomTableKey } from './hancom-table-keys';
+ import { promoteCrossCellSelection, runHancomTableAction } from './hancom-table-actions';
++import { resolveHancomMoreKey, watchCursorJump } from './hancom-more-actions';
+ 
+ const RHWP_CLIPBOARD_MARKER_RE = /<!--\s*rhwp-studio-clipboard:([A-Za-z0-9._:-]+)\s*-->/;
+ const PAGINATION_BOUNDARY_KEYS = new Set([
+@@ -948,6 +949,19 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+     return;
+   }
+ 
++  // 한컴 동작 묶음 3 (OpenHWP 데스크톱 전용): 보통 모양·다음/이전 글꼴·커서 위치·문단 옮기기.
++  // 커서가 크게 옮겨지는지는 모든 키에서 본다(이전/다음 커서 위치 기록).
++  if (nativeDesktop) {
++    watchCursorJump(this);
++    const more = !e.isComposing && !this.cursor.isInCellSelectionMode() ? resolveHancomMoreKey(e) : null;
++    // 문단 옮기기는 본문에서만 — 표·글상자 안에서는 원래 키 동작을 그대로 둔다
++    const bodyOnly = more?.kind === 'para-move' && (this.cursor.isInCell() || this.cursor.isInTextBox?.());
++    if (more && !bodyOnly) {
++      e.preventDefault();
++      this.hancomMoreAction(more);
++      return;
++    }
++  }
+   // 한컴 표 단축키 (OpenHWP 데스크톱 전용, 셀 블록·셀 안·표 개체 선택)
+   if (nativeDesktop && dispatchHancomTableKey.call(this, e)) return;
+   if (dispatchCellBlockCtrlShiftS.call(this, e)) return;
+diff --git a/rhwp-studio/src/engine/input-handler.ts b/rhwp-studio/src/engine/input-handler.ts
+index 83ec04799..9c2d500ea 100644
+--- a/rhwp-studio/src/engine/input-handler.ts
++++ b/rhwp-studio/src/engine/input-handler.ts
+@@ -68,6 +68,8 @@ import { ImeNavigationGuard } from './ime-navigation-guard';
+ import { atOtherSelectedField, fieldInfoAt, selectedFieldAt, type F11Field } from './control-place';
+ import { runHancomEditAction, type HancomEditAction } from './hancom-edit-actions';
+ import { runHancomFormatAction, type HancomFormatAction } from './hancom-format-actions';
++import { runHancomMoreAction, watchCursorJump, type HancomMoreAction } from './hancom-more-actions';
++import { isNativeDesktopHost } from '@/command/desktop-shortcuts';
+ 
+ const SVG_NS = 'http://www.w3.org/2000/svg';
+ const DRAG_SCROLL_EDGE_PX = 48;
+@@ -688,6 +690,8 @@ export class InputHandler {
+     document.addEventListener('keydown', this.onF11InterceptBound, true);
+ 
+     container.addEventListener('mousedown', this.onClickBound);
++    // OpenHWP 데스크톱: 클릭으로 커서가 크게 옮겨지면 이전 커서 위치로 기록(한컴 Ctrl+=)
++    if (isNativeDesktopHost()) container.addEventListener('mousedown', () => watchCursorJump(this), true);
+     container.addEventListener('dblclick', this.onDblClickBound);
+     container.addEventListener('contextmenu', this.onContextMenuBound);
+     container.addEventListener('mousemove', this.onMouseMoveBound);
+@@ -6254,6 +6258,11 @@ export class InputHandler {
+     runHancomFormatAction.call(this, action);
+   }
+ 
++  /** 한컴 동작 묶음 3 (OpenHWP 데스크톱: 보통 모양·다음/이전 글꼴·커서 위치 이동·문단 옮기기) */
++  hancomMoreAction(action: HancomMoreAction): void {
++    runHancomMoreAction.call(this, action);
++  }
++
+   /** 줄 간격 적용 (커맨드 시스템용, Percent 타입) */
+   setLineSpacing(value: number): void {
+     this.applyParaFormat({ lineSpacing: value, lineSpacingType: 'Percent' });
+diff --git a/rhwp-studio/tests/hancom-more-actions.test.ts b/rhwp-studio/tests/hancom-more-actions.test.ts
+new file mode 100644
+index 000000000..ee6135133
+--- /dev/null
++++ b/rhwp-studio/tests/hancom-more-actions.test.ts
+@@ -0,0 +1,65 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import {
++  CursorHistory, NORMAL_SHAPE, isCursorJump, planParagraphMove, resolveHancomMoreKey, stepFontName,
++} from '../src/engine/hancom-more-actions.ts';
++
++const key = (k: Partial<KeyboardEvent>) => ({ key: '', code: '', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...k }) as KeyboardEvent;
++const at = (paragraphIndex: number, extra: object = {}) => ({ sectionIndex: 0, paragraphIndex, charOffset: 0, ...extra });
++
++test('키: ⌃= 이전 / ⌃⇧= 다음 커서 위치, ⌘= 는 확대로 남긴다', () => {
++  assert.deepEqual(resolveHancomMoreKey(key({ key: '=', code: 'Equal', ctrlKey: true })), { kind: 'cursor-history', dir: 'back' });
++  assert.deepEqual(resolveHancomMoreKey(key({ key: '+', code: 'Equal', ctrlKey: true, shiftKey: true })), { kind: 'cursor-history', dir: 'forward' });
++  assert.equal(resolveHancomMoreKey(key({ key: '=', code: 'Equal', metaKey: true })), null);
++});
++
++test('키: ⌥⇧ ↑↓ 문단 옮기기, ⌥⇧C/F/G (맥 Option 특수문자·한글 자모여도 물리 키로)', () => {
++  assert.deepEqual(resolveHancomMoreKey(key({ key: 'ArrowUp', altKey: true, shiftKey: true })), { kind: 'para-move', dir: 'up' });
++  assert.deepEqual(resolveHancomMoreKey(key({ key: 'ArrowDown', altKey: true, shiftKey: true })), { kind: 'para-move', dir: 'down' });
++  assert.deepEqual(resolveHancomMoreKey(key({ key: 'Ç', code: 'KeyC', altKey: true, shiftKey: true })), { kind: 'normal-shape' });
++  assert.deepEqual(resolveHancomMoreKey(key({ key: 'ㄹ', code: 'KeyF', altKey: true, shiftKey: true })), { kind: 'font-step', dir: 1 });
++  assert.deepEqual(resolveHancomMoreKey(key({ key: 'ㅎ', code: 'KeyG', altKey: true, shiftKey: true })), { kind: 'font-step', dir: -1 });
++  assert.equal(resolveHancomMoreKey(key({ key: 'ArrowUp', altKey: true })), null);
++  assert.equal(resolveHancomMoreKey(key({ key: 'c', code: 'KeyC', altKey: true, shiftKey: true, metaKey: true })), null);
++});
++
++test('보통 모양은 속성만 끄고 글꼴·크기·색은 건드리지 않는다', () => {
++  assert.equal(NORMAL_SHAPE.bold, false);
++  assert.equal(NORMAL_SHAPE.underline, false);
++  assert.equal('fontSize' in NORMAL_SHAPE || 'textColor' in NORMAL_SHAPE || 'fontId' in NORMAL_SHAPE, false);
++});
++
++test('다음/이전 글꼴은 목록을 돌고, 목록에 없으면 처음/끝부터', () => {
++  const list = ['A', 'B', 'C'];
++  assert.equal(stepFontName(list, 'B', 1), 'C');
++  assert.equal(stepFontName(list, 'C', 1), 'A');
++  assert.equal(stepFontName(list, 'A', -1), 'C');
++  assert.equal(stepFontName(list, 'Z', 1), 'A');
++  assert.equal(stepFontName(list, undefined, -1), 'C');
++  assert.equal(stepFontName([], 'A', 1), null);
++});
++
++test('커서 위치 기록: 두 문단 이상·다른 셀로 옮길 때만, 뒤로/앞으로', () => {
++  assert.equal(isCursorJump(at(3), at(4)), false);
++  assert.equal(isCursorJump(at(3), at(5)), true);
++  assert.equal(isCursorJump(at(3), at(3, { parentParaIndex: 3, controlIndex: 0, cellIndex: 1, cellParaIndex: 0 })), true);
++  const h = new CursorHistory();
++  h.record(at(1), at(10));
++  h.record(at(10), at(11));
++  h.record(at(11), at(20));
++  assert.equal(h.goBack(at(20))?.paragraphIndex, 11);
++  assert.equal(h.goBack(at(11))?.paragraphIndex, 1);
++  assert.equal(h.goBack(at(1)), null);
++  assert.equal(h.goForward(at(1))?.paragraphIndex, 11);
++  assert.equal(h.goForward(at(11))?.paragraphIndex, 20);
++  assert.equal(h.goForward(at(20)), null);
++});
++
++test('문단 옮기기 계획: 앞 문단 끝부터 잘라 다른 문단 끝에 붙인다', () => {
++  assert.deepEqual(planParagraphMove(2, 2, 5, 'up'), { cutFrom: 1, cutTo: 2, pasteAfter: 0, shift: -1 });
++  assert.deepEqual(planParagraphMove(4, 4, 5, 'up'), { cutFrom: 3, cutTo: 4, pasteAfter: 2, shift: -1 });
++  assert.deepEqual(planParagraphMove(1, 2, 5, 'down'), { cutFrom: 2, cutTo: 3, pasteAfter: 0, shift: 1 });
++  assert.equal(planParagraphMove(1, 1, 5, 'up'), null); // 첫 문단 앞으로는 안 감
++  assert.equal(planParagraphMove(0, 0, 5, 'down'), null); // 첫 문단은 안 옮김
++  assert.equal(planParagraphMove(4, 4, 5, 'down'), null);
++});

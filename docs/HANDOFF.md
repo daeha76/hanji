@@ -25,6 +25,8 @@ OpenHWP — 맥용 HWP/HWPX 편집기. rhwp(MIT) 엔진 + rhwp-studio 에디터 
 | `web/patches/0004-…` | 대화상자 밑줄 글자 키(글자만 / Option+글자) + 모달 지킴이(창이 떠 있으면 포커스를 창 안으로, 문서로 키가 새지 않게, Esc 닫기) |
 | `web/patches/0005-…` | 표 단축키 묶음(셀 블록 ⌥/Shift+방향키 = 선택한 셀만(여러 칸이면 함께, ↓는 그 줄 높이), 크기 조절 뒤 셀 블록 격자 갱신, ⌘+방향키 = 칸 전체, 이어 누르면 되돌리기 1개·F7/F8·P/L/C/B/F/H/W·Enter·Shift+Esc, 셀 안 Alt+방향키·Ctrl+Tab·합계/평균/곱·Alt+Insert, 표 선택 P/L/C·Ctrl+E·배치, Ctrl+N,T 표 만들기 창) |
 | `web/patches/0006-…` | 저장 확인(saved)이 실패해도 내보내기 잠금을 푼다(자동 저장 중 문서가 바뀌면 편집기 전체가 멈추던 문제). 앱 `HwpFileDocument`도 실패 시 release |
+| `web/patches/0007-…` | 묶음 3: 보통 모양 ⌥⇧C, 다음/이전 글꼴 ⌥⇧F/G, 이전/다음 커서 위치 ⌃= / ⌃⇧=, 문단 위/아래로 ⌥⇧↑/↓ (본문) |
+| `web/tools/hancom-more-check.mjs` | 묶음 3 브라우저 실제 키 점검(실행법은 hancom-keys-check 와 같음) |
 | `web/tools/hancom-keys-check.mjs` | 브라우저 실제 키 입력 점검(실행법은 파일 첫머리) |
 | `docs/hancom-shortcuts.md` | 한컴 단축키 335개 vs rhwp-studio 비교표 |
 
