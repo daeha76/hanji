@@ -127,11 +127,19 @@ await test('셀 블록', '다른 곳에서 글을 복사했으면 셀 블록 붙
 });
 
 // ── 4. 크기 조절 ──
-await test('크기', '⌥→ 셀 하나: 그 셀 넓어지고 오른쪽 이웃만 좁아짐, 표 폭 그대로', async () => {
-  const T = await fresh(); const s0 = await t('snap', T); await t('go', T, await t('idx', T, 1, 0)); await key('F5'); await key('Alt+ArrowRight', 3); await key('Escape');
+await test('크기', '⌥⇧→ 셀 하나(한컴 Shift): 그 셀 넓어지고 오른쪽 이웃만 좁아짐, 표 폭 그대로', async () => {
+  const T = await fresh(); const s0 = await t('snap', T); await t('go', T, await t('idx', T, 1, 0)); await key('F5'); await key('Alt+Shift+ArrowRight', 3); await key('Escape');
   const s1 = await t('snap', T); const W = (s, r) => s.cells.filter((c) => c.r === r).reduce((a, c) => a + c.w, 0);
   const moved = s1.cells.filter((c) => { const o = s0.cells.find((x) => x.i === c.i); return !o || o.w !== c.w; }).length;
   return { ok: W(s1, 1) === W(s0, 1) && moved >= 2 && (await t('grid', T)) === 'ok', detail: JSON.stringify({ moved, rows: s1.rows, cols: s1.cols }) };
+});
+await test('크기', '⌥← 칸 전체(한컴 Alt): 그 칸 모든 줄이 좁아지고 오른쪽 칸이 받음, 표 폭 그대로', async () => {
+  const T = await fresh(); const s0 = await t('snap', T); await t('go', T, await t('idx', T, 1, 1)); await key('F5'); await key('Alt+ArrowLeft', 3); await key('Escape');
+  const s1 = await t('snap', T); const W = (s, r) => s.cells.filter((c) => c.r === r).reduce((a, c) => a + c.w, 0);
+  const col = (s, k) => s.cells.filter((c) => c.c === k).map((c) => c.w);
+  const narrower = col(s1, 1).every((w, k) => w < col(s0, 1)[k]); const wider = col(s1, 2).every((w, k) => w > col(s0, 2)[k]);
+  const same0 = col(s1, 0).join() === col(s0, 0).join();
+  return { ok: narrower && wider && same0 && s1.cols === s0.cols && [0, 1, 2].every((r) => W(s1, r) === W(s0, r)) && (await t('grid', T)) === 'ok', detail: JSON.stringify({ c1: col(s1, 1), c2: col(s1, 2), cols: s1.cols }) };
 });
 await test('크기', '⌥↓ 줄 높이 늘림 / ⌥↑ 줄임, ⌘Z 원래대로', async () => {
   const T = await fresh(); const k0 = await t('key', T); const h0 = await t('rowH', T, 1); await t('go', T, await t('idx', T, 1, 1)); await key('F5');
