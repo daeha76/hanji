@@ -21,7 +21,10 @@ final class EditorWindowController: NSWindowController, WKNavigationDelegate, WK
     """
 
     let bridge = StudioBridge()
-    private let webView: WKWebView
+    let webView: WKWebView
+    #if DEBUG
+    private var diagWatch: DiagWatch?
+    #endif
 
     init() {
         let config = WKWebViewConfiguration()
@@ -31,13 +34,27 @@ final class EditorWindowController: NSWindowController, WKNavigationDelegate, WK
         // 자동 점검은 따로 둔 저장소를 쓴다. 고정 식별자 저장소는 한 프로세스만 쓸 수 있어서,
         // 평소 쓰는 OpenHWP가 켜져 있으면 점검 프로세스의 에디터가 아무 출력 없이 멈춘다.
         config.websiteDataStore = SelfTest.arguments == nil ? Self.editorDataStore : Self.selfTestDataStore
+        #if DEBUG
+        if FreezeTest.enabled { config.websiteDataStore = FreezeTest.dataStore }
+        #endif
         config.setURLSchemeHandler(StudioSchemeHandler(), forURLScheme: StudioSchemeHandler.scheme)
         let content = config.userContentController
         content.addUserScript(WKUserScript(source: StudioBridge.userScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         content.add(WeakScriptHandler(bridge), name: StudioBridge.handlerName)
+        #if DEBUG
+        if FreezeTest.enabled {
+            content.addUserScript(WKUserScript(source: Self.selfTestFontPromptDismiss, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+            // 앞선 점검이 강제 종료되며 남긴 복구본 안내도 바로 닫는다(점검 전용 저장소 안의 것)
+            content.addUserScript(WKUserScript(source: Self.selfTestFontPromptDismiss.replacingOccurrences(of: "/글꼴/", with: "/복구/"), injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        }
+        #endif
         if SelfTest.arguments != nil {
             content.addUserScript(WKUserScript(source: Self.selfTestFontPromptDismiss, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         }
+        #if DEBUG
+        content.addUserScript(WKUserScript(source: DiagLog.userScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        content.add(DiagScriptHandler(), name: "openhwpDiag")
+        #endif
         webView = WKWebView(frame: .zero, configuration: config)
         #if DEBUG
         // 개발용 빌드에서만 Safari 웹 인스펙터로 에디터를 들여다볼 수 있게 한다(멈춤 원인 조사용).
@@ -58,6 +75,10 @@ final class EditorWindowController: NSWindowController, WKNavigationDelegate, WK
         webView.navigationDelegate = self
         webView.uiDelegate = self
         bridge.webView = webView
+        #if DEBUG
+        diagWatch = DiagWatch(webView: webView)
+        DraftCleaner.run(webView: webView, bridge: bridge)
+        #endif
         Task { await loadStudio() }
     }
 

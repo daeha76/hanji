@@ -1,0 +1,150 @@
+diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
+index a4de139f1..a34038649 100644
+--- a/rhwp-studio/src/main.ts
++++ b/rhwp-studio/src/main.ts
+@@ -129,6 +129,7 @@ import { initI18n, t } from '@/i18n/index.ts';
+ import { SidePanelController, createDomSidePanelView } from '@/view/side-panel-host';
+ import { navigateToSearchHit } from '@/ui/find-dialog';
+ import { installDialogMnemonics } from '@/ui/dialog-mnemonics';
++import { installCellAddressStatus } from '@/ui/cell-address-status';
+ import { isNativeDesktopHost } from '@/command/desktop-shortcuts';
+ import { DesktopHost, getDesktopTransport, isDesktopFormat, type DesktopState } from '@/desktop/desktop-host';
+ 
+@@ -843,6 +844,8 @@ async function initialize(): Promise<void> {
+     inputHandler.setTableObjectRenderer(
+       new TableObjectRenderer(container, canvasView.getVirtualScroll()),
+     );
++    // OpenHWP 데스크톱: 표 안에서 상태 표시줄에 셀 주소(A1…) 표시
++    if (isNativeDesktopHost()) installCellAddressStatus(() => inputHandler, wasm, eventBus);
+     inputHandler.setTableResizeRenderer(
+       new TableResizeRenderer(container, canvasView.getVirtualScroll()),
+     );
+diff --git a/rhwp-studio/src/styles/status-bar.css b/rhwp-studio/src/styles/status-bar.css
+index 03021cf52..73df74ed1 100644
+--- a/rhwp-studio/src/styles/status-bar.css
++++ b/rhwp-studio/src/styles/status-bar.css
+@@ -86,6 +86,19 @@
+   flex-shrink: 1;
+ }
+ 
++.stb-cell-addr {
++  margin-left: 10px;
++  padding-left: 10px;
++  border-left: 1px solid var(--ui-border-strong);
++  font-variant-numeric: tabular-nums;
++  color: var(--color-text-primary, inherit);
++  white-space: nowrap;
++}
++
++.stb-cell-addr[hidden] {
++  display: none;
++}
++
+ .stb-cell-selection[hidden] {
+   display: none;
+ }
+diff --git a/rhwp-studio/src/ui/cell-address-status.ts b/rhwp-studio/src/ui/cell-address-status.ts
+new file mode 100644
+index 000000000..72082548e
+--- /dev/null
++++ b/rhwp-studio/src/ui/cell-address-status.ts
+@@ -0,0 +1,79 @@
++/**
++ * OpenHWP 데스크톱: 표 안에 있으면 상태 표시줄에 셀 주소(A1, B2…)를 보여 준다.
++ * 셀 블록을 잡으면 범위(A1:B3)로 보여 준다. 열은 A부터, 줄은 1부터 센다(한컴과 같음).
++ */
++import type { CellBlockRange } from '@/engine/cell-block-format';
++
++/** 0부터 센 열 번호 → A, B, …, Z, AA, AB … (순수 함수) */
++export function columnName(col: number): string {
++  let n = col + 1;
++  let out = '';
++  while (n > 0) {
++    const r = (n - 1) % 26;
++    out = String.fromCharCode(65 + r) + out;
++    n = Math.floor((n - 1) / 26);
++  }
++  return out;
++}
++
++export function cellAddress(row: number, col: number): string {
++  return `${columnName(col)}${row + 1}`;
++}
++
++/** 범위 주소. 한 칸이면 A1, 아니면 A1:B3 */
++export function rangeAddress(r: CellBlockRange): string {
++  const a = cellAddress(r.startRow, r.startCol);
++  const b = cellAddress(r.endRow, r.endCol);
++  return a === b ? a : `${a}:${b}`;
++}
++
++/** 셀 하나(합친 셀 포함)는 왼쪽 위 주소만, 여러 셀이면 범위로 */
++function currentAddress(ih: any, wasm: any): string {
++  const cursor = ih?.cursor;
++  if (!cursor) return '';
++  if (cursor.isInCellSelectionMode?.()) {
++    const sel = cursor.getResolvedCellSelection?.();
++    if (!sel) return '';
++    return sel.cellIndices.length === 1
++      ? cellAddress(sel.range.startRow, sel.range.startCol)
++      : rangeAddress(sel.range);
++  }
++  if (!cursor.isInCell?.()) return '';
++  const pos = cursor.getPosition();
++  const path = pos.cellPath && pos.cellPath.length > 1 ? pos.cellPath : null;
++  const info = path
++    ? wasm.getCellInfoByPath(pos.sectionIndex, pos.parentParaIndex, JSON.stringify(path))
++    : wasm.getCellInfo(pos.sectionIndex, pos.parentParaIndex, pos.controlIndex, pos.cellIndex);
++  return cellAddress(info.row, info.col);
++}
++
++/** 상태 표시줄에 셀 주소 칸을 붙이고, 커서·선택이 바뀔 때마다 고친다 */
++export function installCellAddressStatus(getInputHandler: () => any, wasm: any, eventBus: { on(e: string, f: (...a: any[]) => void): void }): void {
++  const anchor = document.getElementById('sb-cell-selection') ?? document.getElementById('sb-mode');
++  if (!anchor || document.getElementById('sb-cell-addr')) return;
++  const el = document.createElement('span');
++  el.id = 'sb-cell-addr';
++  el.className = 'stb-item stb-cell-addr';
++  el.title = '셀 주소';
++  el.hidden = true;
++  anchor.before(el);
++
++  let queued = false;
++  const update = () => {
++    queued = false;
++    let text = '';
++    try { text = currentAddress(getInputHandler(), wasm); } catch { text = ''; }
++    el.hidden = text === '';
++    if (el.textContent !== text) el.textContent = text;
++  };
++  const schedule = () => {
++    if (queued) return;
++    queued = true;
++    requestAnimationFrame(update);
++  };
++  for (const e of ['cursor-format-changed', 'cell-selection-phase-changed', 'document-changed', 'table-object-selection-changed']) {
++    eventBus.on(e, schedule);
++  }
++  // 키 처리기가 이벤트 전파를 멈춰도 알 수 있게 창(window) 단계에서 듣는다
++  for (const e of ['keydown', 'keyup', 'mouseup']) window.addEventListener(e, schedule, true);
++}
+diff --git a/rhwp-studio/tests/cell-address-status.test.ts b/rhwp-studio/tests/cell-address-status.test.ts
+new file mode 100644
+index 000000000..b13faf01c
+--- /dev/null
++++ b/rhwp-studio/tests/cell-address-status.test.ts
+@@ -0,0 +1,14 @@
++import assert from 'node:assert/strict';
++import test from 'node:test';
++import { cellAddress, columnName, rangeAddress } from '../src/ui/cell-address-status.ts';
++
++test('열 이름: A…Z, AA, AZ, BA', () => {
++  assert.deepEqual([0, 1, 25, 26, 51, 52, 701, 702].map(columnName), ['A', 'B', 'Z', 'AA', 'AZ', 'BA', 'ZZ', 'AAA']);
++});
++
++test('셀 주소와 범위 주소', () => {
++  assert.equal(cellAddress(0, 0), 'A1');
++  assert.equal(cellAddress(9, 2), 'C10');
++  assert.equal(rangeAddress({ startRow: 1, startCol: 1, endRow: 1, endCol: 1 }), 'B2');
++  assert.equal(rangeAddress({ startRow: 0, startCol: 0, endRow: 2, endCol: 1 }), 'A1:B3');
++});

@@ -1,4 +1,4 @@
-// 한컴 키 실제 입력 점검 (묶음 3: 보통 모양·다음/이전 글꼴·커서 위치·문단 옮기기) — 데스크톱 호스트(window.rhwpDesktopHost)를 흉내 낸 브라우저에서
+// 한컴 키 실제 입력 점검 (묶음 3: 보통 모양·다음/이전 글꼴·커서 위치·문단 옮기기, 셀 주소 표시) — 데스크톱 호스트(window.rhwpDesktopHost)를 흉내 낸 브라우저에서
 // 빈 새 문서에 글을 쳐 넣고 한컴 키를 눌러 문서 결과를 확인한다. 묶음마다 아래에 점검을 덧붙인다.
 //
 // 실행 (rhwp-studio 개발 서버가 필요하다. 개발 서버는 hwpctrl 플러그인 경로를 찾으므로
@@ -122,6 +122,19 @@ await press('Meta+='); await page.waitForTimeout(100);
 const b3 = await pos();
 check('⌘= 는 그대로 확대(커서 안 움직임)', b3.paragraphIndex === b2.paragraphIndex, JSON.stringify({ b2, b3 }));
 await press('Meta+-');
+
+// 셀 주소: 표 안이면 상태 표시줄에 A1 식 주소, 셀 블록이면 범위
+const T = await page.evaluate(() => { const w = window.__wasm; const ih = window.__inputHandler; const n = w.getParagraphCount(0) - 1; const r = w.createTable(0, n, w.getParagraphLength(0, n), 3, 3); ih.afterEdit?.(); return { P: r.paraIdx, C: r.controlIdx }; });
+const goCell = (cell) => page.evaluate(({ T, cell }) => { const ih = window.__inputHandler; ih.cursor.moveTo({ sectionIndex: 0, paragraphIndex: T.P, charOffset: 0, parentParaIndex: T.P, controlIndex: T.C, cellIndex: cell, cellParaIndex: 0 }); ih.updateCaret(); ih.textarea.focus(); }, { T, cell });
+const addr = async () => { await page.waitForTimeout(80); return page.evaluate(() => { const e = document.getElementById('sb-cell-addr'); return e && !e.hidden ? e.textContent : '-'; }); };
+const A = {};
+await press('Control+Home'); A.body = await addr();
+await goCell(4); A.c4 = await addr();
+await goCell(8); A.c8 = await addr();
+await goCell(4); await press('F5'); A.f5 = await addr();
+await press('F5'); await press('ArrowRight'); await press('ArrowDown'); A.ext = await addr();
+await press('Escape'); A.esc = await addr();
+check('셀 주소 표시(본문 없음 / B2 / C3 / 블록 B2:C3)', JSON.stringify(A) === '{"body":"-","c4":"B2","c8":"C3","f5":"B2","ext":"B2:C3","esc":"B2"}', JSON.stringify(A));
 
 for (const [s, n, d] of results) console.log(`${s} | ${n} | ${String(d).slice(0, 300)}`);
 console.log('console errors/warnings:', JSON.stringify(logs.slice(0, 10)));

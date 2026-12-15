@@ -86,6 +86,11 @@ final class HwpFileDocument: NSDocument {
             try await bridge.loadDocument(data, fileName: fileURL?.lastPathComponent ?? displayName)
             dataToLoad = nil
             updateChangeCount(.changeCleared)
+            #if DEBUG
+            if FreezeTest.enabled, let editor, let window = editor.window {
+                FreezeTest.run(doc: self, webView: editor.webView, window: window)
+            }
+            #endif
         } catch {
             presentLoadFailure(error)
         }
@@ -128,9 +133,17 @@ final class HwpFileDocument: NSDocument {
             completionHandler(SaveIssue.editorNotReady)
             return
         }
+        #if DEBUG
+        DiagLog.write("save.시작 op=\(saveOperation.rawValue)")
+        let diagDone: (Error?) -> Void = { error in DiagLog.write("save.끝 error=\(String(describing: error))") ; completionHandler(error) }
+        let completionHandler = diagDone
+        #endif
         Task { @MainActor in
             do {
                 let exported = try await bridge.exportDocument(format: DocType.studioFormat(typeName))
+                #if DEBUG
+                DiagLog.write("save.내보내기 받음")
+                #endif
                 do {
                     try await Self.verify(exported.data, typeName: typeName)
                     if let original = fileURL, original == url { try OrigBackup.ensure(for: original) }
@@ -138,14 +151,23 @@ final class HwpFileDocument: NSDocument {
                     await bridge.release()
                     throw error
                 }
+                #if DEBUG
+                DiagLog.write("save.검사 통과")
+                #endif
                 verifiedBytes = exported.data
                 writeVerified(to: url, ofType: typeName, for: saveOperation) { error in
                     self.verifiedBytes = nil
+                    #if DEBUG
+                    DiagLog.write("save.디스크 쓰기 끝 error=\(String(describing: error))")
+                    #endif
                     Task { @MainActor in
                         if error == nil, saveOperation != .autosaveElsewhereOperation {
                             do {
                                 try await bridge.markSaved(fileName: url.lastPathComponent, exported)
                             } catch {
+                                #if DEBUG
+                                DiagLog.write("save.확인거절 \(error)")
+                                #endif
                                 // 저장 중 문서가 바뀌면 확인이 거절된다. 잠금을 풀지 않으면 편집기가 멈춘다
                                 await bridge.release()
                             }
@@ -161,10 +183,24 @@ final class HwpFileDocument: NSDocument {
         }
     }
 
-    /// NSDocument 기본 저장(임시 파일 → 원자적 교체, 버전 기록)을 그대로 쓴다
+    /// 검사를 마친 바이트를 디스크에 쓴다. NSDocument 의 writeSafely(임시 파일 → 원자적 교체)를 바로 부른다.
+    /// super.save(to:…)를 비동기로 다시 부르면 바깥 저장이 잡고 있는 파일 접근을 기다리느라
+    /// 자동 저장이 영영 끝나지 않았다 → 편집기 잠금이 남고(키 안 먹음) 닫기가 앱 전체를 멈췄다.
     private func writeVerified(to url: URL, ofType typeName: String, for op: NSDocument.SaveOperationType,
                                completion: @escaping (Error?) -> Void) {
-        super.save(to: url, ofType: typeName, for: op, completionHandler: completion)
+        // writeSafely 는 옛 파일을 "이름~.확장자"로 남긴다(super.save 는 끝나면 지운다). 원래 없던 것만 지운다.
+        let backupURL = URL(fileURLWithPath: url.deletingPathExtension().path + "~." + url.pathExtension)
+        let hadBackup = FileManager.default.fileExists(atPath: backupURL.path)
+        do {
+            try writeSafely(to: url, ofType: typeName, for: op)
+            if !hadBackup { try? FileManager.default.removeItem(at: backupURL) }
+            #if DEBUG
+            DiagLog.write("save.백업 \(backupURL.lastPathComponent) 있었음=\(hadBackup) 지금=\(FileManager.default.fileExists(atPath: backupURL.path))")
+            #endif
+            completion(nil)
+        } catch {
+            completion(error)
+        }
     }
 
     override func data(ofType typeName: String) throws -> Data {
