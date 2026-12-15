@@ -184,6 +184,56 @@ check('표: Ctrl+Enter 줄 추가', d1.rowCount === d0.rowCount + 1 && pc1 === p
 await press('Control+Backspace');
 const d2 = await dims();
 check('표: Ctrl+Backspace 줄 지우기', d2.rowCount === d0.rowCount, JSON.stringify({ d2: d2.rowCount }));
+// ── 대화상자 밑줄 글자 키 (셀 나누기: 줄 수(R)·칸 수(C)·줄 높이를 같게(H)·나누기(D)) ──
+await page.evaluate((t) => { const ih = window.__inputHandler; ih.cursor.moveTo({ sectionIndex: 0, paragraphIndex: t.paraIdx, charOffset: 0, parentParaIndex: t.paraIdx, controlIndex: t.controlIdx, cellIndex: 0, cellParaIndex: 0 }); ih.updateCaret(); }, t);
+await page.evaluate(() => window.__inputHandler.dispatcher.dispatch('table:cell-split'));
+await page.waitForTimeout(300);
+const dlg = () => page.evaluate(() => {
+  const q = (id) => document.getElementById(id);
+  const rows = [...document.querySelectorAll('.modal-overlay input[type=checkbox]')].map((c) => c.checked);
+  return { open: !!document.querySelector('.modal-overlay'), rowCheck: q('csd-row-check')?.checked, colCheck: q('csd-col-check')?.checked, checks: rows, active: document.activeElement?.id || document.activeElement?.tagName };
+});
+const m0 = await dlg();
+await press('r');                    // 글자만: 줄 수 체크
+const m1 = await dlg();
+await press('Alt+c');                // Option+글자: 칸 수 체크 해제
+const m2 = await dlg();
+await press('h');                    // 줄 높이를 같게
+const m3 = await dlg();
+check('대화상자: R·Option+C·H 로 항목 선택', m0.open && !m0.rowCheck && m1.rowCheck && m2.colCheck === !m1.colCheck && m3.checks.filter(Boolean).length === m2.checks.filter(Boolean).length + 1, JSON.stringify({ m0, m1, m2, m3 }));
+const sd0 = await dims();
+await press('d');                    // 나누기(D)
+await page.waitForTimeout(300);
+const sd1 = await dims();
+check('대화상자: D 로 나누기 실행', !(await dlg()).open && sd1.rowCount === sd0.rowCount * 2, JSON.stringify({ d0: sd0.rowCount, d1: sd1.rowCount }));
+await press('Control+z');
+// 모달 지킴이: 셀 나누기 창이 뜨면 포커스가 창 안으로, 문서로 키가 새지 않고 Esc 로 닫힌다
+const cellText0 = await cellTexts();
+await page.evaluate(() => window.__inputHandler.dispatcher.dispatch('table:cell-split'));
+await page.waitForTimeout(300);
+const inside = await page.evaluate(() => !!document.activeElement?.closest('.modal-overlay'));
+await press('Escape');
+const closed1 = await page.evaluate(() => !document.querySelector('.modal-overlay'));
+await page.evaluate(() => window.__inputHandler.dispatcher.dispatch('table:cell-split'));
+await page.waitForTimeout(300);
+await page.evaluate(() => window.__inputHandler.textarea.focus()); // 포커스를 억지로 문서로
+await press('q'); await press('Alt+r'); await press('ArrowLeft');
+const cellText1 = await cellTexts();
+await page.evaluate(() => window.__inputHandler.textarea.focus());
+await press('Escape');
+const closed2 = await page.evaluate(() => !document.querySelector('.modal-overlay'));
+check('모달: 포커스 창 안·Esc 닫기·문서로 키 안 샘', inside && closed1 && closed2 && JSON.stringify(cellText0) === JSON.stringify(cellText1), JSON.stringify({ inside, closed1, closed2, cellText0, cellText1 }));
+// 대조: 이름 입력칸 있는 대화상자에서는 글자가 그대로 입력된다 (책갈피)
+await page.evaluate(() => window.__inputHandler.dispatcher.dispatch('insert:bookmark'));
+await page.waitForTimeout(300);
+const inp = await page.evaluate(() => { const a = document.activeElement; return a?.tagName === 'INPUT' && a.type === 'text'; });
+if (inp) {
+  await page.keyboard.type('rd');
+  const v = await page.evaluate(() => document.activeElement.value);
+  check('대조: 텍스트 입력칸에서는 글자 입력', v.endsWith('rd'), v);
+}
+await press('Escape');
+
 
 // 본문 첫 문단으로
 await page.evaluate(() => { const ih = window.__inputHandler; ih.cursor.moveTo({ sectionIndex: 0, paragraphIndex: 0, charOffset: 0 }); ih.updateCaret(); });

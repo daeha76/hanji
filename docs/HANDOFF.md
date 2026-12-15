@@ -22,6 +22,7 @@ OpenHWP — 맥용 HWP/HWPX 편집기. rhwp(MIT) 엔진 + rhwp-studio 에디터 
 | `web/patches/0001-…` | 한컴 원래 단축키(데스크톱 앱 전용) |
 | `web/patches/0002-…` | 한컴 편집 기능 묶음 1(한 줄 지우기·문단/쪽 이동·문단 여백) |
 | `web/patches/0003-…` | 묶음 2(글자색·첨자 순환·날짜 문자열·표 줄 추가/지우기·구역 나누기) |
+| `web/patches/0004-…` | 대화상자 밑줄 글자 키(글자만 / Option+글자) + 모달 지킴이(창이 떠 있으면 포커스를 창 안으로, 문서로 키가 새지 않게, Esc 닫기) |
 | `web/tools/hancom-keys-check.mjs` | 브라우저 실제 키 입력 점검(실행법은 파일 첫머리) |
 | `docs/hancom-shortcuts.md` | 한컴 단축키 335개 vs rhwp-studio 비교표 |
 
