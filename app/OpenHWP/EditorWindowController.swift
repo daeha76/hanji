@@ -22,6 +22,10 @@ final class EditorWindowController: NSWindowController, WKNavigationDelegate, WK
         content.addUserScript(WKUserScript(source: StudioBridge.userScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         content.add(WeakScriptHandler(bridge), name: StudioBridge.handlerName)
         webView = WKWebView(frame: .zero, configuration: config)
+        #if DEBUG
+        // 개발용 빌드에서만 Safari 웹 인스펙터로 에디터를 들여다볼 수 있게 한다(멈춤 원인 조사용).
+        if #available(macOS 13.3, *) { webView.isInspectable = true }
+        #endif
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1280, height: 860),

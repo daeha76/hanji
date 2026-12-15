@@ -34,6 +34,9 @@ enum SelfTest {
                 log("네트워크 차단 규칙 적용됨")
                 try await controller.bridge.loadDocument(data, fileName: input.lastPathComponent)
                 log("문서 불러오기 완료 (\(data.count) bytes)")
+                if ProcessInfo.processInfo.environment["OPENHWP_SELFTEST_SECOND"] != nil {
+                    try await secondWindow(data, fileName: input.lastPathComponent, log: log)
+                }
                 if CommandLine.arguments.contains("--keytest") {
                     try await keyTest(controller, log: log)
                 }
@@ -53,6 +56,18 @@ enum SelfTest {
                 exit(1)
             }
         }
+    }
+
+    /// 같은 프로세스에서 두 번째 창을 열어 준비·불러오기 시간을 잰다(창을 더 열 때의 속도 확인용).
+    private static func secondWindow(_ data: Data, fileName: String, log: (String) -> Void) async throws {
+        let t = Date()
+        let second = EditorWindowController()
+        second.window?.orderFront(nil)
+        try await withTimeout(30) { await second.bridge.waitUntilReady() }
+        log(String(format: "두 번째 창 준비 완료 (+%.2fs)", Date().timeIntervalSince(t)))
+        try await second.bridge.loadDocument(data, fileName: fileName)
+        log(String(format: "두 번째 창 불러오기 완료 (+%.2fs)", Date().timeIntervalSince(t)))
+        second.close()
     }
 
     /// 실제 AppKit 경로(NSApp.sendEvent)로 ⌃N → T 를 보내 표 만들기 창이 뜨는지 본다.
