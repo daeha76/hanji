@@ -206,6 +206,8 @@ await press('d');                    // 나누기(D)
 await page.waitForTimeout(300);
 const sd1 = await dims();
 check('대화상자: D 로 나누기 실행', !(await dlg()).open && sd1.rowCount === sd0.rowCount * 2, JSON.stringify({ d0: sd0.rowCount, d1: sd1.rowCount }));
+const afterSplitFocus = await page.evaluate(() => document.activeElement?.dataset?.rhwpEditorInput !== undefined);
+check('대화상자: 닫힌 뒤 편집기로 포커스 복귀', afterSplitFocus, '');
 await press('Control+z');
 // 모달 지킴이: 셀 나누기 창이 뜨면 포커스가 창 안으로, 문서로 키가 새지 않고 Esc 로 닫힌다
 const cellText0 = await cellTexts();
