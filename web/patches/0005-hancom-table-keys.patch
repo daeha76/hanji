@@ -12,18 +12,91 @@ index 0f55693bd..a7796daca 100644
      },
    },
    {
+diff --git a/rhwp-studio/src/engine/coalesced-resize.ts b/rhwp-studio/src/engine/coalesced-resize.ts
+new file mode 100644
+index 000000000..eec8a2fdb
+--- /dev/null
++++ b/rhwp-studio/src/engine/coalesced-resize.ts
+@@ -0,0 +1,66 @@
++/**
++ * OpenHWP: 표 크기 키를 이어 누를 때 되돌리기 기록을 한 번으로 합친다.
++ *
++ * 크기 키 한 번마다 snapshot 명령을 쓰면 문서 전체를 복제한다. 키를 누르고 있으면
++ * 복제본이 예산(약 100개)까지 쌓이고 WASM 메모리는 줄지 않는다. 같은 표에서 같은 종류의
++ * 크기 키를 짧은 간격으로 이어 누르면, 첫 키만 snapshot 으로 기록하고 이후 키는 문서에
++ * 바로 적용한다. SnapshotCommand 는 after 를 undo 시점에 잡으므로(#5769) 되돌리기 한 번이
++ * 연속 조절 전체를 되돌리고, 다시 실행도 마지막 상태로 돌아온다.
++ */
++
++/** 이 시간 안에 다시 누르면 같은 연속 조절로 본다 */
++export const RESIZE_RUN_WINDOW_MS = 1500;
++
++export type ResizeRun = {
++  /** 연속 조절을 시작한 snapshot 명령(되돌리기 스택 맨 위였던 것) */
++  top: unknown;
++  tableKey: string;
++  operationType: string;
++  at: number;
++};
++
++/** 직전 연속 조절에 이어 붙여도 되는가 (순수 함수) */
++export function canContinueResizeRun(
++  run: ResizeRun | null | undefined,
++  next: { top: unknown; tableKey: string; operationType: string; now: number; redoEmpty: boolean },
++): boolean {
++  if (!run || run.top === undefined) return false;
++  return run.top === next.top
++    && run.tableKey === next.tableKey
++    && run.operationType === next.operationType
++    && next.redoEmpty
++    && next.now - run.at >= 0
++    && next.now - run.at < RESIZE_RUN_WINDOW_MS;
++}
++
++/** 크기 조절을 적용한다. 연속이면 기록 없이 바로, 아니면 snapshot 으로 기록한다. */
++export function runCoalescedResize(
++  ih: any,
++  operationType: string,
++  tableKey: string,
++  apply: (wasm: any) => void,
++  now: number = Date.now(),
++): void {
++  const history = ih.history;
++  const stackTop = () => history?.undoStack?.[history.undoStack.length - 1];
++  const run: ResizeRun | null = ih._openhwpResizeRun ?? null;
++  const continuing = canContinueResizeRun(run, {
++    top: stackTop(), tableKey, operationType, now, redoEmpty: (history?.redoStack?.length ?? 0) === 0,
++  });
++  if (continuing && run) {
++    apply(ih.wasm);
++    run.at = now;
++    const pos = ih.cursor.getPosition();
++    ih.refreshAfterOperation(undefined, 'full', operationType, pos, pos);
++    return;
++  }
++  ih.executeOperation({
++    kind: 'snapshot',
++    operationType,
++    operation: (wasm: any) => {
++      apply(wasm);
++      return ih.cursor.getPosition();
++    },
++  });
++  ih._openhwpResizeRun = { top: stackTop(), tableKey, operationType, at: now };
++}
 diff --git a/rhwp-studio/src/engine/hancom-table-actions.ts b/rhwp-studio/src/engine/hancom-table-actions.ts
 new file mode 100644
-index 000000000..c6c083446
+index 000000000..7f0d9a677
 --- /dev/null
 +++ b/rhwp-studio/src/engine/hancom-table-actions.ts
-@@ -0,0 +1,188 @@
+@@ -0,0 +1,204 @@
 +/**
 + * OpenHWP 데스크톱 전용 한컴 표 단축키 실행부. 판정은 hancom-table-keys.ts.
 + * InputHandler 에 붙여 부른다: runHancomTableAction.call(inputHandler, action)
 + */
 +import type { CellBbox } from '../core/types.ts';
-+import { cellOnlyResizeUpdates, keepTableResizeUpdates, type TableKeyAction } from './hancom-table-keys.ts';
++import { cellOnlyResizeUpdates, type ArrowKey, type TableKeyAction } from './hancom-table-keys.ts';
++import { runCoalescedResize } from './coalesced-resize.ts';
 +
 +/** 키 한 번에 바뀌는 셀 크기 (HWPUNIT, 약 1mm) — 기존 Ctrl+방향키와 같다 */
 +const RESIZE_STEP = 300;
@@ -44,35 +117,20 @@ index 000000000..c6c083446
 +  return { sec: ctx.sec, ppi: ctx.ppi, ci: ctx.ci };
 +}
 +
-+function applyResize(ih: any, updates: { cellIdx: number }[], operationType: string): void {
++/** 그 셀 하나만 크기 조절. 이어 누르면 되돌리기 한 번으로 합친다. */
++function resizeCell(ih: any, key: ArrowKey): void {
 +  const ctx = tableContext(ih);
-+  if (!ctx || updates.length === 0) return;
-+  ih.executeOperation({
-+    kind: 'snapshot',
-+    operationType,
-+    operation: (wasm: any) => {
-+      wasm.resizeTableCells(ctx.sec, ctx.ppi, ctx.ci, updates);
-+      return ih.cursor.getPosition();
-+    },
++  const focus = ih.cursor.getCellSelectionFocus();
++  if (!ctx || !focus) return;
++  const bboxes: CellBbox[] = ih.wasm.getTableCellBboxes(ctx.sec, ctx.ppi, ctx.ci);
++  const cell = bboxes.find((b) => focus.row >= b.row && focus.row < b.row + b.rowSpan
++    && focus.col >= b.col && focus.col < b.col + b.colSpan);
++  if (!cell) return;
++  const updates = cellOnlyResizeUpdates(cell, bboxes, key, RESIZE_STEP);
++  runCoalescedResize(ih, 'hancomResizeCell', `${ctx.sec}:${ctx.ppi}:${ctx.ci}:`, (wasm: any) => {
++    wasm.resizeTableCells(ctx.sec, ctx.ppi, ctx.ci, updates);
 +  });
 +  ih.updateCellSelection();
-+}
-+
-+function resize(ih: any, mode: 'cell' | 'keep-table', key: any): void {
-+  const ctx = tableContext(ih);
-+  if (!ctx) return;
-+  const bboxes: CellBbox[] = ih.wasm.getTableCellBboxes(ctx.sec, ctx.ppi, ctx.ci);
-+  if (mode === 'cell') {
-+    const focus = ih.cursor.getCellSelectionFocus();
-+    const cell = focus && bboxes.find((b) => focus.row >= b.row && focus.row < b.row + b.rowSpan
-+      && focus.col >= b.col && focus.col < b.col + b.colSpan);
-+    if (!cell) return;
-+    applyResize(ih, cellOnlyResizeUpdates(cell, bboxes, key, RESIZE_STEP), 'hancomResizeCell');
-+    return;
-+  }
-+  const range = ih.cursor.getCellSelectionAnchorRange();
-+  if (!range) return;
-+  applyResize(ih, keepTableResizeUpdates(bboxes, range, key, RESIZE_STEP), 'hancomResizeKeepTable');
 +}
 +
 +function equalize(ih: any, axis: 'width' | 'height'): void {
@@ -191,7 +249,7 @@ index 000000000..c6c083446
 +  try {
 +    switch (action.kind) {
 +      case 'command': runCommand(this, action.id, action.tab); break;
-+      case 'resize': resize(this, action.mode, action.key); break;
++      case 'resize-cell': resizeCell(this, action.key); break;
 +      case 'equalize': equalize(this, action.axis); break;
 +      case 'select-line': selectLine(this, action.axis); break;
 +      case 'move-cell': moveCell(this, action.dr, action.dc); break;
@@ -206,17 +264,48 @@ index 000000000..c6c083446
 +    console.warn('[hancom-table] 실패:', action.kind, err);
 +  }
 +}
++
++/**
++ * 셀 안에서 Shift+방향키로 넓힌 글자 선택이 다른 셀로 넘어가면 셀 블록으로 바꾼다 (한컴과 같음).
++ * 바꾸지 않으면 두 셀에 걸친 글자 선택이 남아 글자를 쳐도 아무 반응이 없다.
++ */
++export function promoteCrossCellSelection(ih: any): void {
++  const sel = ih.cursor.getSelection?.();
++  if (!sel) return;
++  const { anchor, focus } = sel;
++  if (anchor.parentParaIndex === undefined || anchor.cellIndex === undefined || focus.cellIndex === undefined) return;
++  if (anchor.cellIndex === focus.cellIndex) return;
++  if (anchor.sectionIndex !== focus.sectionIndex || anchor.parentParaIndex !== focus.parentParaIndex
++    || anchor.controlIndex !== focus.controlIndex) return;
++  if ((anchor.cellPath?.length ?? 0) > 1 || (focus.cellPath?.length ?? 0) > 1) return;
++  try {
++    const a = ih.wasm.getCellInfo(anchor.sectionIndex, anchor.parentParaIndex, anchor.controlIndex, anchor.cellIndex);
++    const f = ih.wasm.getCellInfo(focus.sectionIndex, focus.parentParaIndex, focus.controlIndex, focus.cellIndex);
++    ih.cursor.clearSelection();
++    ih.cursor.moveTo({ ...anchor });
++    if (!ih.cursor.enterCellSelectionMode()) return;
++    ih.cursor.advanceCellSelectionPhase();
++    ih.cursor.setCellSelectionAnchor(a.row, a.col);
++    ih.cursor.setCellSelectionFocus(f.row, f.col);
++    ih.caret.hide();
++    ih.selectionRenderer?.clear();
++    ih.updateCellSelection();
++  } catch (err) {
++    console.warn('[hancom-table] 셀 블록 전환 실패:', err);
++  }
++}
 diff --git a/rhwp-studio/src/engine/hancom-table-keys.ts b/rhwp-studio/src/engine/hancom-table-keys.ts
 new file mode 100644
-index 000000000..6d5521ca7
+index 000000000..f82fe8fc9
 --- /dev/null
 +++ b/rhwp-studio/src/engine/hancom-table-keys.ts
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,148 @@
 +/**
 + * OpenHWP 데스크톱 전용 한컴 표 단축키 판정 (순수 함수, DOM 없이 단위 테스트).
 + *
 + * 한컴 한글 표 키를 상태별로 나눈다.
-+ * - 셀 블록(F5): P·L·C·B·F·H·W 글자, F7·F8, Enter, Shift/Alt+방향키, Shift+Esc
++ * - 셀 블록(F5): P·L·C·B·F·H·W 글자, F7·F8, Enter, Option(Alt)/Shift+방향키, Shift+Esc
++ *   (⌘/Ctrl+방향키 칸·줄 전체 크기는 기존 처리에 맡긴다)
 + * - 셀 안 커서: Alt+방향키, Shift+F5, Ctrl+Tab, Ctrl+Shift+H/V/J/B/K/N, Alt+Insert, Shift+Esc
 + * - 표 개체 선택: P·L·C, Shift+PageUp/PageDown/Home/End, Ctrl+E
 + *
@@ -234,7 +323,7 @@ index 000000000..6d5521ca7
 +
 +export type TableKeyAction =
 +  | { kind: 'command'; id: string; tab?: string }
-+  | { kind: 'resize'; mode: 'cell' | 'keep-table'; key: ArrowKey }
++  | { kind: 'resize-cell'; key: ArrowKey }
 +  | { kind: 'equalize'; axis: 'width' | 'height' }
 +  | { kind: 'move-cell'; dr: number; dc: number }
 +  | { kind: 'select-line'; axis: 'col' | 'row' }
@@ -297,9 +386,9 @@ index 000000000..6d5521ca7
 +  if (plain && e.key === 'F7') return { kind: 'select-line', axis: 'col' };
 +  if (plain && e.key === 'F8') return { kind: 'select-line', axis: 'row' };
 +  if (plain && e.key === 'Enter') return { kind: 'edit-mode' };
-+  if (ARROWS.has(e.key) && !e.ctrlKey && !e.metaKey) {
-+    if (e.shiftKey && !e.altKey) return { kind: 'resize', mode: 'cell', key: e.key as ArrowKey };
-+    if (e.altKey && !e.shiftKey) return { kind: 'resize', mode: 'keep-table', key: e.key as ArrowKey };
++  // 사용자 지정(2026-12-15): Option+방향키 = 그 셀 하나만. 한컴 Shift+방향키도 같은 동작
++  if (ARROWS.has(e.key) && !e.ctrlKey && !e.metaKey && e.altKey !== e.shiftKey) {
++    return { kind: 'resize-cell', key: e.key as ArrowKey };
 +  }
 +  return null;
 +}
@@ -340,48 +429,27 @@ index 000000000..6d5521ca7
 +  return resolveInCell(e);
 +}
 +
-+/** 셀 하나만 크기 조절(Shift+방향키): 같은 줄/칸의 이웃 셀이 반대로 받아 표 크기는 그대로. */
++/**
++ * 셀 하나만 크기 조절(Option/Shift+방향키): 그 셀의 오른쪽(아래) 경계만 움직인다.
++ * 같은 줄의 오른쪽 이웃이 반대로 받아 다른 줄·다른 칸의 너비는 그대로, 표 너비도 그대로다.
++ * (엔진은 한 셀만 바꾸면 그 칸 전체를 바꾸므로 이웃 보정이 있어야 셀 하나만 바뀐다)
++ * 오른쪽 이웃이 없는 마지막 칸은 그 셀만 바꾼다. 세로는 그 셀 높이만.
++ */
 +export function cellOnlyResizeUpdates(
 +  cell: { cellIdx: number; row: number; col: number; rowSpan: number; colSpan: number },
 +  cells: { cellIdx: number; row: number; col: number; rowSpan: number; colSpan: number }[],
 +  key: ArrowKey,
 +  step: number,
 +): { cellIdx: number; widthDelta?: number; heightDelta?: number }[] {
-+  const horiz = key === 'ArrowLeft' || key === 'ArrowRight';
 +  const delta = key === 'ArrowRight' || key === 'ArrowDown' ? step : -step;
-+  if (!horiz) return [{ cellIdx: cell.cellIdx, heightDelta: delta }];
++  if (key === 'ArrowUp' || key === 'ArrowDown') return [{ cellIdx: cell.cellIdx, heightDelta: delta }];
 +  const updates = [{ cellIdx: cell.cellIdx, widthDelta: delta }];
 +  const neighbor = cells.find((c) => c.col === cell.col + cell.colSpan && c.row <= cell.row && cell.row < c.row + c.rowSpan);
 +  if (neighbor) updates.push({ cellIdx: neighbor.cellIdx, widthDelta: -delta });
 +  return updates;
 +}
-+
-+/** 표 크기를 고정한 채 선택 칸/줄 크기 조절(Alt+방향키): 선택 범위 바로 뒤 칸/줄이 반대로 받는다. */
-+export function keepTableResizeUpdates(
-+  cells: { cellIdx: number; row: number; col: number; rowSpan: number; colSpan: number }[],
-+  range: { startRow: number; startCol: number; endRow: number; endCol: number },
-+  key: ArrowKey,
-+  step: number,
-+): { cellIdx: number; widthDelta?: number; heightDelta?: number }[] {
-+  const horiz = key === 'ArrowLeft' || key === 'ArrowRight';
-+  const delta = key === 'ArrowRight' || key === 'ArrowDown' ? step : -step;
-+  const updates: { cellIdx: number; widthDelta?: number; heightDelta?: number }[] = [];
-+  const seen = new Set<number>();
-+  for (const c of cells) {
-+    if (seen.has(c.cellIdx)) continue;
-+    seen.add(c.cellIdx);
-+    const [start, span, edge] = horiz ? [c.col, c.colSpan, range.endCol] : [c.row, c.rowSpan, range.endRow];
-+    const end = start + span - 1;
-+    // 선택 마지막 칸/줄을 오른쪽(아래) 경계로 갖는 셀은 커지고, 그 바로 뒤에서 시작하는 셀은 줄어든다
-+    const d = end === edge ? delta : start === edge + 1 ? -delta : 0;
-+    if (d === 0) continue;
-+    updates.push(horiz ? { cellIdx: c.cellIdx, widthDelta: d } : { cellIdx: c.cellIdx, heightDelta: d });
-+  }
-+  // 뒤에 받을 칸/줄이 없으면(마지막 칸) 표가 커지지 않게 아무것도 하지 않는다
-+  return updates.some((u) => (u.widthDelta ?? u.heightDelta ?? 0) === -delta) ? updates : [];
-+}
 diff --git a/rhwp-studio/src/engine/input-handler-keyboard.ts b/rhwp-studio/src/engine/input-handler-keyboard.ts
-index 170e6f495..28c4250b4 100755
+index 170e6f495..b43f6d3d5 100755
 --- a/rhwp-studio/src/engine/input-handler-keyboard.ts
 +++ b/rhwp-studio/src/engine/input-handler-keyboard.ts
 @@ -48,6 +48,8 @@ import { sanitizeOfficeHtmlForCore } from './office-html-sanitize';
@@ -389,15 +457,22 @@ index 170e6f495..28c4250b4 100755
  import { emitHeaderFooterModeChanged } from './header-footer-mode';
  import { readTableCellInfosByPath, withCellPathTarget } from './cell-block-format';
 +import { resolveHancomTableKey } from './hancom-table-keys';
-+import { runHancomTableAction } from './hancom-table-actions';
++import { promoteCrossCellSelection, runHancomTableAction } from './hancom-table-actions';
  
  const RHWP_CLIPBOARD_MARKER_RE = /<!--\s*rhwp-studio-clipboard:([A-Za-z0-9._:-]+)\s*-->/;
  const PAGINATION_BOUNDARY_KEYS = new Set([
-@@ -170,6 +172,21 @@ function dispatchCellBlockLetterShortcut(this: any, e: KeyboardEvent): boolean {
+@@ -170,6 +172,28 @@ function dispatchCellBlockLetterShortcut(this: any, e: KeyboardEvent): boolean {
    return true;
  }
  
 +function dispatchHancomTableKey(this: any, e: KeyboardEvent): boolean {
++  const inTextBox = this.cursor.isInTextBox?.() ?? false;
++  // 셀 안 Shift+방향키: 기존 글자 선택이 끝난 뒤 다른 셀로 넘어갔으면 셀 블록으로 바꾼다
++  if (e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.startsWith('Arrow')
++    && this.cursor.isInCell() && !inTextBox && !this.cursor.isInCellSelectionMode()) {
++    queueMicrotask(() => promoteCrossCellSelection(this));
++    return false;
++  }
 +  const action = resolveHancomTableKey(e, {
 +    inCell: this.cursor.isInCell(),
 +    inCellSelection: this.cursor.isInCellSelectionMode(),
@@ -415,7 +490,7 @@ index 170e6f495..28c4250b4 100755
  function createRhwpClipboardToken(): string {
    try {
      if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
-@@ -818,7 +835,8 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+@@ -818,7 +842,8 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
      const cmdId = map[chordLetter(e)];
      if (cmdId && this.dispatcher) {
        e.preventDefault();
@@ -425,7 +500,7 @@ index 170e6f495..28c4250b4 100755
        return;
      }
    }
-@@ -923,6 +941,8 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
+@@ -923,6 +948,8 @@ export function onKeyDown(this: any, e: KeyboardEvent): void {
      return;
    }
  
@@ -434,6 +509,76 @@ index 170e6f495..28c4250b4 100755
    if (dispatchCellBlockCtrlShiftS.call(this, e)) return;
    if (dispatchCellBlockLetterShortcut.call(this, e)) return;
  
+diff --git a/rhwp-studio/src/engine/input-handler-table.ts b/rhwp-studio/src/engine/input-handler-table.ts
+index 895d15ba2..87c722656 100644
+--- a/rhwp-studio/src/engine/input-handler-table.ts
++++ b/rhwp-studio/src/engine/input-handler-table.ts
+@@ -1,4 +1,5 @@
+ import { isBodyControl } from './picture-hit-policy';
++import { runCoalescedResize } from './coalesced-resize';
+ /** input-handler table methods — extracted from InputHandler class */
+ /* eslint-disable @typescript-eslint/no-explicit-any */
+ 
+@@ -873,17 +874,13 @@ function applyKeyboardResize(
+   if (updates.length === 0) return;
+ 
+   try {
+-    this.executeOperation({
+-      kind: 'snapshot',
+-      operationType,
+-      operation: (wasm: any) => {
+-        if (nestedPathJson) {
+-          wasm.resizeTableCellsByPath(ctx.sec, ctx.ppi, nestedPathJson, updates);
+-        } else {
+-          wasm.resizeTableCells(ctx.sec, ctx.ppi, ctx.ci, updates);
+-        }
+-        return this.cursor.getPosition();
+-      },
++    // OpenHWP: 이어 누르는 크기 키는 되돌리기 한 번으로 합친다(문서 복제 누적 방지)
++    runCoalescedResize(this, operationType, `${ctx.sec}:${ctx.ppi}:${ctx.ci}:${nestedPathJson ?? ''}`, (wasm: any) => {
++      if (nestedPathJson) {
++        wasm.resizeTableCellsByPath(ctx.sec, ctx.ppi, nestedPathJson, updates);
++      } else {
++        wasm.resizeTableCells(ctx.sec, ctx.ppi, ctx.ci, updates);
++      }
+     });
+     this.updateCellSelection();
+   } catch (err) {
+diff --git a/rhwp-studio/src/ui/dialog-mnemonics.ts b/rhwp-studio/src/ui/dialog-mnemonics.ts
+index d870b9dd8..cc6439c31 100644
+--- a/rhwp-studio/src/ui/dialog-mnemonics.ts
++++ b/rhwp-studio/src/ui/dialog-mnemonics.ts
+@@ -137,10 +137,30 @@ function guardOutsideModal(e: KeyboardEvent, overlay: HTMLElement): boolean {
+   return true;
+ }
+ 
++/**
++ * 한컴처럼 대화상자의 Enter 는 기본 단추(나누기·확인 등)를 누른다. 체크박스·라디오·숫자칸에
++ * 포커스가 있으면 브라우저는 Enter 로 아무것도 하지 않아 창이 멈춘 것처럼 보였다.
++ * 단추·목록·여러 줄 입력칸은 각자의 Enter 동작을 그대로 둔다.
++ */
++function pressDefaultButton(e: KeyboardEvent, overlay: Element): boolean {
++  if (e.key !== 'Enter' || e.isComposing || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return false;
++  const focused = document.activeElement as HTMLElement | null;
++  if (!focused || !overlay.contains(focused) || focused.tagName !== 'INPUT') return false;
++  const type = (focused as HTMLInputElement).type;
++  if (!['checkbox', 'radio', 'number', 'text', 'search'].includes(type)) return false;
++  const primary = overlay.querySelector<HTMLButtonElement>('.dialog-btn-primary');
++  if (!primary || primary.disabled) return false;
++  e.preventDefault();
++  e.stopPropagation();
++  primary.click();
++  return true;
++}
++
+ function onKeyDown(e: KeyboardEvent): void {
+   if (e.defaultPrevented) return;
+   const modal = topModal();
+   if (modal && guardOutsideModal(e, modal)) return;
++  if (modal && pressDefaultButton(e, modal)) return;
+   if (e.repeat) return;
+   const letter = mnemonicOfCode(e.code);
+   if (!letter) return;
 diff --git a/rhwp-studio/src/ui/table-create-dialog.ts b/rhwp-studio/src/ui/table-create-dialog.ts
 index 1140ff544..bbbaf8055 100644
 --- a/rhwp-studio/src/ui/table-create-dialog.ts
@@ -452,13 +597,14 @@ index 1140ff544..bbbaf8055 100644
      overlay.className = 'modal-overlay';
 diff --git a/rhwp-studio/tests/hancom-table-keys.test.ts b/rhwp-studio/tests/hancom-table-keys.test.ts
 new file mode 100644
-index 000000000..6f532b7c4
+index 000000000..daa18aa39
 --- /dev/null
 +++ b/rhwp-studio/tests/hancom-table-keys.test.ts
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,73 @@
 +import { test } from 'node:test';
 +import assert from 'node:assert/strict';
-+import { cellOnlyResizeUpdates, keepTableResizeUpdates, resolveHancomTableKey } from '../src/engine/hancom-table-keys.ts';
++import { cellOnlyResizeUpdates, resolveHancomTableKey } from '../src/engine/hancom-table-keys.ts';
++import { canContinueResizeRun, RESIZE_RUN_WINDOW_MS } from '../src/engine/coalesced-resize.ts';
 +
 +type K = Partial<Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>>;
 +const k = (x: K) => ({ key: '', code: '', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...x });
@@ -474,8 +620,10 @@ index 000000000..6f532b7c4
 +  assert.deepEqual(resolveHancomTableKey(k({ key: 'F7', code: 'F7' }), block), { kind: 'select-line', axis: 'col' });
 +  assert.deepEqual(resolveHancomTableKey(k({ key: 'F8', code: 'F8' }), block), { kind: 'select-line', axis: 'row' });
 +  assert.deepEqual(resolveHancomTableKey(k({ key: 'Enter', code: 'Enter' }), block), { kind: 'edit-mode' });
-+  assert.deepEqual(resolveHancomTableKey(k({ key: 'ArrowRight', shiftKey: true }), block), { kind: 'resize', mode: 'cell', key: 'ArrowRight' });
-+  assert.deepEqual(resolveHancomTableKey(k({ key: 'ArrowUp', altKey: true }), block), { kind: 'resize', mode: 'keep-table', key: 'ArrowUp' });
++  assert.deepEqual(resolveHancomTableKey(k({ key: 'ArrowRight', altKey: true }), block), { kind: 'resize-cell', key: 'ArrowRight' });
++  assert.deepEqual(resolveHancomTableKey(k({ key: 'ArrowUp', shiftKey: true }), block), { kind: 'resize-cell', key: 'ArrowUp' });
++  // ⌘(Meta)+방향키는 칸 전체 크기 — 기존 처리
++  assert.equal(resolveHancomTableKey(k({ key: 'ArrowRight', metaKey: true }), block), null);
 +  // S·M(나누기·합치기)와 Ctrl+방향키(칸 전체 크기)는 기존 처리에 맡긴다
 +  assert.equal(resolveHancomTableKey(k({ key: 's', code: 'KeyS' }), block), null);
 +  assert.equal(resolveHancomTableKey(k({ key: 'ArrowRight', ctrlKey: true }), block), null);
@@ -507,17 +655,46 @@ index 000000000..6f532b7c4
 +// 3×3 표
 +const grid = [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => ({ cellIdx: r * 3 + c, row: r, col: c, rowSpan: 1, colSpan: 1 })));
 +
-+test('Shift+방향키: 그 셀만, 같은 줄 오른쪽 이웃이 반대로 받는다', () => {
++
++test('Option+방향키: 그 셀 경계만 움직이고 같은 줄 이웃이 받는다', () => {
 +  assert.deepEqual(cellOnlyResizeUpdates(grid[4], grid, 'ArrowRight', 300), [{ cellIdx: 4, widthDelta: 300 }, { cellIdx: 5, widthDelta: -300 }]);
 +  assert.deepEqual(cellOnlyResizeUpdates(grid[5], grid, 'ArrowLeft', 300), [{ cellIdx: 5, widthDelta: -300 }]);
-+  assert.deepEqual(cellOnlyResizeUpdates(grid[4], grid, 'ArrowDown', 300), [{ cellIdx: 4, heightDelta: 300 }]);
++  assert.deepEqual(cellOnlyResizeUpdates(grid[4], grid, 'ArrowUp', 300), [{ cellIdx: 4, heightDelta: -300 }]);
 +});
 +
-+test('Alt+방향키: 선택 칸 전체가 커지고 다음 칸이 줄어 표 너비는 그대로', () => {
-+  const range = { startRow: 1, startCol: 0, endRow: 1, endCol: 0 };
-+  const u = keepTableResizeUpdates(grid, range, 'ArrowRight', 300);
-+  assert.deepEqual(u.filter((x) => x.widthDelta === 300).map((x) => x.cellIdx), [0, 3, 6]);
-+  assert.deepEqual(u.filter((x) => x.widthDelta === -300).map((x) => x.cellIdx), [1, 4, 7]);
-+  // 마지막 칸은 받을 칸이 없어 바꾸지 않는다
-+  assert.deepEqual(keepTableResizeUpdates(grid, { startRow: 0, startCol: 2, endRow: 0, endCol: 2 }, 'ArrowRight', 300), []);
++test('이어 누르는 크기 키는 되돌리기 한 번으로 합친다', () => {
++  const top = {};
++  const run = { top, tableKey: 't', operationType: 'op', at: 1000 };
++  const next = { top, tableKey: 't', operationType: 'op', now: 1200, redoEmpty: true };
++  assert.equal(canContinueResizeRun(run, next), true);
++  assert.equal(canContinueResizeRun(null, next), false);
++  assert.equal(canContinueResizeRun(run, { ...next, top: {} }), false, '다른 편집이 끼면 새로 기록');
++  assert.equal(canContinueResizeRun(run, { ...next, tableKey: 'u' }), false, '다른 표');
++  assert.equal(canContinueResizeRun(run, { ...next, operationType: 'other' }), false, '다른 종류의 크기 키');
++  assert.equal(canContinueResizeRun(run, { ...next, redoEmpty: false }), false, '되돌린 직후');
++  assert.equal(canContinueResizeRun(run, { ...next, now: 1000 + RESIZE_RUN_WINDOW_MS }), false, '간격이 길면 새로 기록');
 +});
+diff --git a/rhwp-studio/tests/issue-7442-nested-table-paths.test.ts b/rhwp-studio/tests/issue-7442-nested-table-paths.test.ts
+index f3d169973..60122039c 100644
+--- a/rhwp-studio/tests/issue-7442-nested-table-paths.test.ts
++++ b/rhwp-studio/tests/issue-7442-nested-table-paths.test.ts
+@@ -12,6 +12,7 @@
+ // - isSameNestedTablePath 의 접두사·마지막 controlIndex 계약.
+ 
+ import test from 'node:test';
++import { runCoalescedResize } from '../src/engine/coalesced-resize.ts';
+ import assert from 'node:assert/strict';
+ import { readFileSync } from 'node:fs';
+ import { stripTypeScriptTypes } from 'node:module';
+@@ -85,9 +86,10 @@ function sliceFn(source: string, startMarker: string, endMarker: string): string
+ 
+ // applyKeyboardResize 본문 — build 함수는 인자로 주입된다.
+ const applyKeyboardResize = new Function(
++  'runCoalescedResize',
+   `${sliceFn(tableSource, 'function applyKeyboardResize(', '\n/** Ctrl/Cmd+방향키')}
+    return applyKeyboardResize;`,
+-)();
++)(runCoalescedResize);
+ 
+ const resizeTableProportional = new Function(
+   `${stripTypeScriptTypes(

@@ -209,6 +209,14 @@ check('대화상자: D 로 나누기 실행', !(await dlg()).open && sd1.rowCoun
 const afterSplitFocus = await page.evaluate(() => document.activeElement?.dataset?.rhwpEditorInput !== undefined);
 check('대화상자: 닫힌 뒤 편집기로 포커스 복귀', afterSplitFocus, '');
 await press('Control+z');
+// Enter 로 나누기 실행 (줄 수를 고른 뒤)
+await page.evaluate(() => window.__inputHandler.dispatcher.dispatch('table:cell-split'));
+await page.waitForTimeout(300);
+const se0 = await dims(); await press('r'); await press('Enter'); await page.waitForTimeout(300);
+const se1 = await dims(); const seOpen = (await dlg()).open;
+const seNone = await (async () => { if (seOpen) { await press('Escape'); } await page.evaluate(() => window.__inputHandler.dispatcher.dispatch('table:cell-split')); await page.waitForTimeout(300); await press('Enter'); await page.waitForTimeout(200); const o = (await dlg()).open; const ae = await page.evaluate(() => document.activeElement?.tagName + '#' + document.activeElement?.id); if (o) await press('Escape'); return { o, ae }; })();
+check('대화상자: Enter 로 나누기 실행', !seOpen && se1.rowCount === se0.rowCount * 2, JSON.stringify({ se0: se0.rowCount, se1: se1.rowCount, seOpen, seNone }));
+await press('Control+z');
 // 모달 지킴이: 셀 나누기 창이 뜨면 포커스가 창 안으로, 문서로 키가 새지 않고 Esc 로 닫힌다
 const cellText0 = await cellTexts();
 await page.evaluate(() => window.__inputHandler.dispatcher.dispatch('table:cell-split'));
@@ -323,17 +331,28 @@ check('표: Ctrl+Tab 셀 안에 탭', tabT === '\t', JSON.stringify(tabT));
 await press('Control+z');
 
 const b0 = await boxes();
-await goCell(4); await press('F5'); await press('Shift+ArrowRight');
-const b1 = await boxes();
 const w = (bs, i) => bs.find((b) => b.i === i)?.w;
-check('셀 블록: Shift+→ 그 셀만 넓어지고 이웃이 좁아짐', w(b1, 4) > w(b0, 4) && w(b1, 5) < w(b0, 5) && w(b1, 1) === w(b0, 1) && w(b1, 7) === w(b0, 7), JSON.stringify({ b0: b0.map((b) => b.w), b1: b1.map((b) => b.w) }));
-await press('Control+z');
+const undoLen = () => page.evaluate(() => window.__inputHandler.history.undoStack.length);
+const u0 = await undoLen();
+await goCell(4); await press('F5');
+for (let i = 0; i < 10; i++) await press('Alt+ArrowRight');
+const b1 = await boxes(); const u1 = await undoLen();
+check('셀 블록: Option+→ 그 셀만 넓어지고 같은 줄 이웃만 받음(다른 줄 그대로)', w(b1, 4) > w(b0, 4) && w(b1, 5) < w(b0, 5) && [0, 1, 2, 3, 6, 7, 8].every((i) => w(b1, i) === w(b0, i)), JSON.stringify({ b0: b0.map((b) => b.w), b1: b1.map((b) => b.w) }));
+check('셀 블록: 이어 누른 크기 키 10번이 되돌리기 1개', u1 - u0 === 1, JSON.stringify({ u0, u1 }));
+await press('Escape'); await press('Control+z');
+const bU = await boxes();
+check('되돌리기 한 번에 연속 조절 전체가 돌아감', bU.every((b, i) => b.w === b0[i].w), JSON.stringify(bU.map((b) => b.w)));
 const b2 = await boxes();
-await goCell(0); await press('F5'); await press('Alt+ArrowRight');
+await goCell(0); await press('F5'); await press('Meta+ArrowRight');
 const b3 = await boxes();
-const rowW = (bs, r) => bs.filter((b) => b.row === r).reduce((a, b) => a + b.w, 0);
-check('셀 블록: Alt+→ 칸 전체가 넓어지고 표 너비는 그대로', w(b3, 0) > w(b2, 0) && w(b3, 6) > w(b2, 6) && Math.abs(rowW(b3, 0) - rowW(b2, 0)) <= 1, JSON.stringify({ b2: b2.map((b) => b.w), b3: b3.map((b) => b.w) }));
+check('셀 블록: ⌘+→ 칸 전체 너비', w(b3, 0) > w(b2, 0) && w(b3, 3) > w(b2, 3) && w(b3, 6) > w(b2, 6), JSON.stringify({ b2: b2.map((b) => b.w), b3: b3.map((b) => b.w) }));
 await press('Escape');
+// 셀 안 Shift+방향키로 셀을 넘어가면 셀 블록이 되고 글자 입력이 막힌 상태로 남지 않는다
+await goCell(4); await page.keyboard.type('ab');
+await press('Shift+ArrowLeft'); await press('Shift+ArrowLeft'); await press('Shift+ArrowLeft'); await page.waitForTimeout(50);
+const cc = await page.evaluate(() => { const c = window.__inputHandler.cursor; return { sel: c.isInCellSelectionMode(), r: c.getSelectedCellRange(), txt: c.hasSelection() }; });
+check('셀 안 Shift+← 로 셀을 넘어가면 셀 블록', cc.sel && cc.r && cc.r.startCol === 0 && cc.r.endCol === 1 && cc.r.startRow === 1 && !cc.txt, JSON.stringify(cc));
+await press('Escape'); await goCell(4); await press('End'); await press('Backspace'); await press('Backspace');
 
 await goCell(4); await press('F5'); await press('F7');
 const rC = await page.evaluate(() => window.__inputHandler.cursor.getSelectedCellRange());
