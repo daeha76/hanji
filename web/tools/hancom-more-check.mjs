@@ -1,4 +1,4 @@
-// 한컴 키 실제 입력 점검 (묶음 3: 보통 모양·다음/이전 글꼴·커서 위치·문단 옮기기, 셀 주소 표시) — 데스크톱 호스트(window.rhwpDesktopHost)를 흉내 낸 브라우저에서
+// 한컴 키 실제 입력 점검 (묶음 3: 보통 모양·다음/이전 글꼴·커서 위치·문단 옮기기, 셀 주소 표시, 칸 크기 조절 뒤 격자 정리) — 데스크톱 호스트(window.rhwpDesktopHost)를 흉내 낸 브라우저에서
 // 빈 새 문서에 글을 쳐 넣고 한컴 키를 눌러 문서 결과를 확인한다. 묶음마다 아래에 점검을 덧붙인다.
 //
 // 실행 (rhwp-studio 개발 서버가 필요하다. 개발 서버는 hwpctrl 플러그인 경로를 찾으므로
@@ -135,6 +135,18 @@ await goCell(4); await press('F5'); A.f5 = await addr();
 await press('F5'); await press('ArrowRight'); await press('ArrowDown'); A.ext = await addr();
 await press('Escape'); A.esc = await addr();
 check('셀 주소 표시(본문 없음 / B2 / C3 / 블록 B2:C3)', JSON.stringify(A) === '{"body":"-","c4":"B2","c8":"C3","f5":"B2","ext":"B2:C3","esc":"B2"}', JSON.stringify(A));
+
+// 셀 하나 크기 조절을 갔다가 제자리로 → 격자 칸이 늘어난 채 남지 않고, 주소도 보이는 칸 기준
+await goCell(1); await page.waitForTimeout(100); await press('F5'); await page.waitForTimeout(100);
+const f5mode = await page.evaluate(() => window.__inputHandler.cursor.isInCellSelectionMode());
+const cols = () => page.evaluate((T) => window.__wasm.getTableDimensions(0, T.P, T.C).colCount, T);
+await press('Alt+ArrowRight'); await press('Alt+ArrowRight');
+const wide = await cols();
+await press('Alt+ArrowLeft'); await press('Alt+ArrowLeft');
+const back = await cols();
+await press('ArrowRight'); const rAddr = await addr();
+await press('Escape');
+check('⌥→ 후 ⌥← 제자리면 칸이 늘어난 채 남지 않음 · 주소 C1', wide === 4 && back === 3 && rAddr === 'C1', JSON.stringify({ f5mode, wide, back, rAddr }));
 
 for (const [s, n, d] of results) console.log(`${s} | ${n} | ${String(d).slice(0, 300)}`);
 console.log('console errors/warnings:', JSON.stringify(logs.slice(0, 10)));
