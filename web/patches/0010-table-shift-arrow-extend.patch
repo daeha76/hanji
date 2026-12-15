@@ -1,0 +1,69 @@
+diff --git a/rhwp-studio/src/engine/hancom-table-actions.ts b/rhwp-studio/src/engine/hancom-table-actions.ts
+index 0508de3cc..857dc377e 100644
+--- a/rhwp-studio/src/engine/hancom-table-actions.ts
++++ b/rhwp-studio/src/engine/hancom-table-actions.ts
+@@ -186,11 +186,18 @@ function zOrder(ih: any, mode: string): void {
+   });
+ }
+ 
++/** Shift+방향키: 처음 고른 셀은 그대로 두고 블록을 한 칸씩 넓히거나 줄인다 */
++function extendBlock(ih: any, dr: number, dc: number): void {
++  ih.cursor.expandCellSelection(dr, dc);
++  ih.updateCellSelection();
++}
++
+ export function runHancomTableAction(this: any, action: TableKeyAction): void {
+   try {
+     switch (action.kind) {
+       case 'command': runCommand(this, action.id, action.tab); break;
+       case 'resize-cell': resizeCell(this, action.key); break;
++      case 'extend-block': extendBlock(this, action.dr, action.dc); break;
+       case 'equalize': equalize(this, action.axis); break;
+       case 'select-line': selectLine(this, action.axis); break;
+       case 'move-cell': moveCell(this, action.dr, action.dc); break;
+diff --git a/rhwp-studio/src/engine/hancom-table-keys.ts b/rhwp-studio/src/engine/hancom-table-keys.ts
+index 0e88d891b..4539df808 100644
+--- a/rhwp-studio/src/engine/hancom-table-keys.ts
++++ b/rhwp-studio/src/engine/hancom-table-keys.ts
+@@ -22,6 +22,7 @@ export type TableKeyContext = {
+ export type TableKeyAction =
+   | { kind: 'command'; id: string; tab?: string }
+   | { kind: 'resize-cell'; key: ArrowKey }
++  | { kind: 'extend-block'; dr: number; dc: number }
+   | { kind: 'equalize'; axis: 'width' | 'height' }
+   | { kind: 'move-cell'; dr: number; dc: number }
+   | { kind: 'select-line'; axis: 'col' | 'row' }
+@@ -84,10 +85,15 @@ function resolveCellBlock(e: KeyInput): TableKeyAction | null {
+   if (plain && e.key === 'F7') return { kind: 'select-line', axis: 'col' };
+   if (plain && e.key === 'F8') return { kind: 'select-line', axis: 'row' };
+   if (plain && e.key === 'Enter') return { kind: 'edit-mode' };
+-  // 사용자 지정(2026-12-15): Option+방향키 = 그 셀 하나만. 한컴 Shift+방향키도 같은 동작
+-  if (ARROWS.has(e.key) && !e.ctrlKey && !e.metaKey && e.altKey !== e.shiftKey) {
++  // 사용자 지정(2026-12-15): Option+방향키 = 그 셀 하나만 크기 조절.
++  // Shift+방향키는 맥 관례대로 블록 넓히기(처음 셀 고정). 예전엔 한컴처럼 크기 조절이라
++  // 여러 셀을 고르려던 사용자의 표가 망가졌다(사용자 신고 2026-12-15).
++  if (ARROWS.has(e.key) && e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+     return { kind: 'resize-cell', key: e.key as ArrowKey };
+   }
++  if (ARROWS.has(e.key) && e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
++    return { kind: 'extend-block', ...arrowDelta(e.key as ArrowKey) };
++  }
+   return null;
+ }
+ 
+diff --git a/rhwp-studio/tests/hancom-table-keys.test.ts b/rhwp-studio/tests/hancom-table-keys.test.ts
+index 0e9995724..d9992e9aa 100644
+--- a/rhwp-studio/tests/hancom-table-keys.test.ts
++++ b/rhwp-studio/tests/hancom-table-keys.test.ts
+@@ -18,7 +18,10 @@ test('셀 블록 글자·기능 키', () => {
+   assert.deepEqual(resolveHancomTableKey(k({ key: 'F8', code: 'F8' }), block), { kind: 'select-line', axis: 'row' });
+   assert.deepEqual(resolveHancomTableKey(k({ key: 'Enter', code: 'Enter' }), block), { kind: 'edit-mode' });
+   assert.deepEqual(resolveHancomTableKey(k({ key: 'ArrowRight', altKey: true }), block), { kind: 'resize-cell', key: 'ArrowRight' });
+-  assert.deepEqual(resolveHancomTableKey(k({ key: 'ArrowUp', shiftKey: true }), block), { kind: 'resize-cell', key: 'ArrowUp' });
++  // Shift+방향키는 블록 넓히기(맥 관례) — 크기 조절이 아니다
++  assert.deepEqual(resolveHancomTableKey(k({ key: 'ArrowUp', shiftKey: true }), block), { kind: 'extend-block', dr: -1, dc: 0 });
++  assert.deepEqual(resolveHancomTableKey(k({ key: 'ArrowRight', shiftKey: true }), block), { kind: 'extend-block', dr: 0, dc: 1 });
++  assert.equal(resolveHancomTableKey(k({ key: 'ArrowRight', shiftKey: true, altKey: true }), block), null);
+   // ⌘(Meta)+방향키는 칸 전체 크기 — 기존 처리
+   assert.equal(resolveHancomTableKey(k({ key: 'ArrowRight', metaKey: true }), block), null);
+   // S·M(나누기·합치기)와 Ctrl+방향키(칸 전체 크기)는 기존 처리에 맡긴다

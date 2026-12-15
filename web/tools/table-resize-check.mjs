@@ -57,6 +57,8 @@ const newTable = (shape) => page.evaluate((shape) => {
   ih.afterEdit?.();
   return { P: r.paraIdx, C: r.controlIdx };
 }, shape);
+const heights = (T) => page.evaluate(({ T }) => { const d = window.__wasm.doc; const n = JSON.parse(d.getTableDimensions(0, T.P, T.C)).cellCount; const o = []; for (let i = 0; i < n; i++) o.push(JSON.parse(d.getCellProperties(0, T.P, T.C, i)).height); return o.join(','); }, { T });
+const rowH = (T, row) => page.evaluate(({ T, row }) => Math.max(...window.__wasm.getTableCellBboxes(0, T.P, T.C).filter((c) => c.row === row).map((c) => c.h)), { T, row });
 const goCell = (T, cell) => page.evaluate(({ T, cell }) => { const ih = window.__inputHandler; ih.cursor.moveTo({ sectionIndex: 0, paragraphIndex: T.P, charOffset: 0, parentParaIndex: T.P, controlIndex: T.C, cellIndex: cell, cellParaIndex: 0 }); ih.updateCaret(); ih.textarea.focus(); }, { T, cell });
 const snap = (T) => page.evaluate(({ T }) => { const o = {}; for (const c of window.__wasm.getTableCellBboxes(0, T.P, T.C)) o[c.cellIdx] = [c.row, +c.x.toFixed(1), +(c.x + c.w).toFixed(1)]; return o; }, { T });
 const stored = (T) => page.evaluate(({ T }) => { const d = window.__wasm.doc; const n = JSON.parse(d.getTableDimensions(0, T.P, T.C)).cellCount; const o = []; for (let i = 0; i < n; i++) { const a = JSON.parse(d.getCellInfo(0, T.P, T.C, i)); const p = JSON.parse(d.getCellProperties(0, T.P, T.C, i)); o.push(`${a.row}.${a.col}.${a.rowSpan}.${a.colSpan}.${p.width}`); } return o.join(' '); }, { T });
@@ -103,6 +105,34 @@ for (const shape of ['split', 'merge']) {
   await press2('z', ['Meta', 'Shift']); await page.waitForTimeout(200);
   const s3 = await stored(T);
   report('⌘Z 한 번에 이어 누른 조절 전체 되돌림 · ⌘⇧Z 다시', s1 !== s0 && s2 === s0 && s3 === s1, JSON.stringify({ changed: s1 !== s0, undo: s2 === s0, redo: s3 === s1 }));
+}
+
+// F5 뒤 Shift+방향키 = 블록 넓히기. 표 크기·높이는 그대로여야 한다(사용자 신고 2026-12-15)
+for (const shape of ['', 'split', 'merge']) {
+  const T = await newTable(shape);
+  const ids = Object.keys(await snap(T)).map(Number);
+  const h0 = await heights(T); const s0 = await stored(T);
+  await goCell(T, ids[0]); await press2('F5');
+  const seq = [['ArrowRight'], ['ArrowDown'], ['ArrowDown'], ['ArrowRight'], ['ArrowLeft'], ['ArrowUp']];
+  const ranges = [];
+  for (const [k] of seq) { await press2(k, ['Shift']); ranges.push(await page.evaluate(() => { const r = window.__inputHandler.cursor.getSelectedCellRange(); return r ? (r.endRow - r.startRow + 1) * (r.endCol - r.startCol + 1) : 0; })); }
+  await press2('Escape');
+  const same = (await stored(T)) === s0 && (await heights(T)) === h0;
+  report(`F5 + Shift+방향키 블록 넓히기 (${shape || '일반'})`, same && ranges[2] > ranges[0] && ranges[2] > 1, JSON.stringify({ same, ranges }));
+}
+
+// 셀에 글을 넣어 높아졌다가 지우면 다시 줄어든다
+{
+  const T = await newTable('');
+  await goCell(T, 0);
+  const h0 = await rowH(T, 0);
+  for (let i = 0; i < 4; i++) { await page.keyboard.type('가나다'); await page.keyboard.press('Enter'); }
+  await page.waitForTimeout(200);
+  const h1 = await rowH(T, 0);
+  for (let i = 0; i < 30; i++) await page.keyboard.press('Backspace');
+  await page.waitForTimeout(300);
+  const h2 = await rowH(T, 0);
+  report('글 넣어 높아진 줄 → 지우면 원래 높이', h1 > h0 + 20 && Math.abs(h2 - h0) < 1, JSON.stringify({ h0, h1, h2 }));
 }
 
 const errs = logs.filter((l) => l.startsWith('error'));
