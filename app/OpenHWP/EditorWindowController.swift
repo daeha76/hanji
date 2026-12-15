@@ -8,6 +8,18 @@ final class EditorWindowController: NSWindowController, WKNavigationDelegate, WK
     private static let editorDataStore = WKWebsiteDataStore(
         forIdentifier: UUID(uuidString: "5E1F0A2B-7C3D-4E8F-9A6B-0D1C2E3F4A5B")!)
 
+    /// 자동 점검 전용 저장소(평소 앱과 겹치지 않게)
+    private static let selfTestDataStore = WKWebsiteDataStore(
+        forIdentifier: UUID(uuidString: "5E1F0A2B-7C3D-4E8F-9A6B-0D1C2E3F4A5C")!)
+
+    /// 점검 전용 저장소는 "로컬 글꼴 감지" 안내에 답한 기록이 없어 문서를 열 때마다 창이 떠 불러오기가 멈춘다.
+    /// 자동 점검에서만 그 창을 바로 닫는다(웹 글꼴로 대체).
+    private static let selfTestFontPromptDismiss = """
+    new MutationObserver(() => document.querySelectorAll('.modal-overlay').forEach(o => {
+      if (/글꼴/.test(o.querySelector('.dialog-title')?.textContent || '')) o.querySelector('.dialog-close')?.click();
+    })).observe(document.body, { childList: true, subtree: true });
+    """
+
     let bridge = StudioBridge()
     private let webView: WKWebView
 
@@ -16,11 +28,16 @@ final class EditorWindowController: NSWindowController, WKNavigationDelegate, WK
         // DESKTOP_HOST.md: 복구본(IndexedDB)은 Studio가 관리하므로 영속 저장소가 전제다.
         // 에디터 전용 저장소(앱 전용, 다른 웹 데이터와 분리). 비영속으로 두면 글꼴 확인 결과 같은
         // 에디터 설정을 매번 잊어서 "rhwp 기본 지원 글꼴이 아닌 글꼴" 안내가 문서를 열 때마다 뜬다.
-        config.websiteDataStore = Self.editorDataStore
+        // 자동 점검은 따로 둔 저장소를 쓴다. 고정 식별자 저장소는 한 프로세스만 쓸 수 있어서,
+        // 평소 쓰는 OpenHWP가 켜져 있으면 점검 프로세스의 에디터가 아무 출력 없이 멈춘다.
+        config.websiteDataStore = SelfTest.arguments == nil ? Self.editorDataStore : Self.selfTestDataStore
         config.setURLSchemeHandler(StudioSchemeHandler(), forURLScheme: StudioSchemeHandler.scheme)
         let content = config.userContentController
         content.addUserScript(WKUserScript(source: StudioBridge.userScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         content.add(WeakScriptHandler(bridge), name: StudioBridge.handlerName)
+        if SelfTest.arguments != nil {
+            content.addUserScript(WKUserScript(source: Self.selfTestFontPromptDismiss, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        }
         webView = WKWebView(frame: .zero, configuration: config)
         #if DEBUG
         // 개발용 빌드에서만 Safari 웹 인스펙터로 에디터를 들여다볼 수 있게 한다(멈춤 원인 조사용).

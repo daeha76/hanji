@@ -27,6 +27,7 @@ enum SelfTest {
                 guard let type = DocType.sniff(data) else { throw SaveIssue.notHwp }
                 let controller = EditorWindowController()
                 Self.controller = controller
+                controller.window?.isRestorable = false // 점검 창이 다음 실행 때 되살아나지 않게
                 controller.window?.orderFront(nil)
                 try await withTimeout(30) { await controller.bridge.waitUntilReady() }
                 log("에디터 준비 완료")
@@ -62,6 +63,7 @@ enum SelfTest {
     private static func secondWindow(_ data: Data, fileName: String, log: (String) -> Void) async throws {
         let t = Date()
         let second = EditorWindowController()
+        second.window?.isRestorable = false
         second.window?.orderFront(nil)
         try await withTimeout(30) { await second.bridge.waitUntilReady() }
         log(String(format: "두 번째 창 준비 완료 (+%.2fs)", Date().timeIntervalSince(t)))
