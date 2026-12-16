@@ -13,8 +13,8 @@ settings:
     MACOSX_DEPLOYMENT_TARGET: "14.0"
     ARCHS: arm64            # 코어 정적 라이브러리가 arm64 단일. 유니버설은 배포 단계에서
     ENABLE_HARDENED_RUNTIME: YES
-    MARKETING_VERSION: "0.21.326"
-    CURRENT_PROJECT_VERSION: "0"   # 릴리스 빌드 번호. tool/release.sh만 올린다
+    MARKETING_VERSION: "0.21.27"
+    CURRENT_PROJECT_VERSION: "325"   # 릴리스 빌드 번호. tool/release.sh만 올린다
   configs:
     Release:
       # 쓰는 코드만 남기기 (plan §9): 안 쓰는 코드 제거 + 심볼 제거
