@@ -28,7 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         오픈소스 rhwp 엔진(MIT)을 바탕으로 만들었습니다.
 
         "한글", "한컴", "HWP", "HWPX"는 주식회사 한글과컴퓨터의 등록 상표입니다.
-        OpenHWP는 한글과컴퓨터와 관련이 없는 독립 프로젝트입니다.
+        한지는 한글과컴퓨터와 관련이 없는 독립 프로젝트입니다.
         """
         let style = NSMutableParagraphStyle()
         style.alignment = .center

@@ -28,7 +28,9 @@ enum MainMenu {
     }
 
     private static func appMenu() -> NSMenu {
-        let name = ProcessInfo.processInfo.processName
+        // 실행 파일 이름(Hanji) 대신 언어별 표시 이름(한지/Hanji)을 메뉴에 쓴다
+        let info = Bundle.main.localizedInfoDictionary ?? Bundle.main.infoDictionary ?? [:]
+        let name = info["CFBundleDisplayName"] as? String ?? ProcessInfo.processInfo.processName
         let menu = NSMenu(title: name)
         menu.addItem(item("\(name)에 관하여", #selector(AppDelegate.showAbout(_:))))
         menu.addItem(.separator())
