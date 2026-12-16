@@ -137,6 +137,9 @@ final class HwpFileDocument: NSDocument {
             dataToLoad = nil
             updateChangeCount(.changeCleared)
             #if DEBUG
+            if let name = SelfTest.pdfCheckName, let editor { await SelfTest.pdfCheck(editor, data: data, name: name) }
+            #endif
+            #if DEBUG
             if FreezeTest.enabled, let editor, let window = editor.window {
                 FreezeTest.run(doc: self, webView: editor.webView, window: window)
             }
@@ -170,9 +173,23 @@ final class HwpFileDocument: NSDocument {
         case "open": NSDocumentController.shared.openDocument(nil)
         case "save": save(nil)
         case "saveAs": saveAs(nil)
+        case "print": printDocument(nil)
+        case "exportPdf": exportPDF(nil)
         default: return "failed"
         }
         return "completed"
+    }
+
+    // MARK: PDF 내보내기·인쇄 (PDFOutput.swift)
+
+    override func printDocument(_ sender: Any?) {
+        guard let editor else { return }
+        Task { await PDFOutput.print(bridge: editor.bridge, window: windowForSheet, owner: self) }
+    }
+
+    @objc func exportPDF(_ sender: Any?) {
+        guard let editor else { return }
+        Task { await PDFOutput.exportPDF(bridge: editor.bridge, window: windowForSheet, owner: self) }
     }
 
     // MARK: 저장

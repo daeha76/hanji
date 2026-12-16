@@ -1,0 +1,160 @@
+diff --git a/rhwp-studio/src/core/font-loader.ts b/rhwp-studio/src/core/font-loader.ts
+--- a/rhwp-studio/src/core/font-loader.ts
++++ b/rhwp-studio/src/core/font-loader.ts
+@@ -249,6 +249,21 @@
+ }
+ 
+ /**
++ * OpenHWP: 데스크톱 앱이 PDF·인쇄 쪽을 그릴 때 화면과 같은 글꼴을 쓰도록,
++ * 지금 등록된 앱 내장(상대 경로) 웹폰트 목록을 돌려준다. 외부 URL 글꼴은 뺀다.
++ */
++export function getRegisteredLocalFontFaces(): { family: string; file: string; format: string; unicodeRange?: string }[] {
++  return registeredFontFaces
++    .filter(entry => !isExternalFontFile(entry.file) && !failedFontFiles.has(entry.file))
++    .map(entry => ({
++      family: entry.name,
++      file: entry.file,
++      format: entry.format ?? 'woff2',
++      ...(entry.unicodeRange ? { unicodeRange: entry.unicodeRange } : {}),
++    }));
++}
++
++/**
+  * OS에 설치된 폰트인지 감지한다 (document.fonts.check 기반).
+  * @font-face 등록 전에 호출해야 정확하다.
+  */
+diff --git a/rhwp-studio/src/command/commands/file.ts b/rhwp-studio/src/command/commands/file.ts
+--- a/rhwp-studio/src/command/commands/file.ts
++++ b/rhwp-studio/src/command/commands/file.ts
+@@ -656,6 +656,16 @@
+     })),
+     memos: captureMemos ? wasm.getMemos().map(memo => ({ memo, rect: wasm.getMemoTarget(memo)?.rect ?? null })) : [],
+   })));
++}
++
++/**
++ * OpenHWP: 데스크톱 앱의 인쇄·PDF 내보내기용 쪽. 브라우저 인쇄와 같은 인쇄 프로필 SVG를 쓴다(메모 제외).
++ * 크기는 쪽 정보의 px(96dpi)이다.
++ */
++export function captureDesktopPrintPages(services: CommandServices): { svg: string; width: number; height: number }[] {
++  flushDeferredPaginationBeforeExplicitOutput(services, 'print');
++  return capturePrintSource(services, false).pages
++    .map(({ svg, info }) => ({ svg, width: info.width, height: info.height }));
+ }
+ 
+ function makePrintPages(source: ReturnType<typeof capturePrintSource>, options: PrintMemoOptions): PrintPage[] {
+@@ -932,6 +942,8 @@
+     label: t('command.file.printToPdf.label'),
+     canExecute: (ctx) => ctx.hasDocument,
+     async execute(services) {
++      // OpenHWP: 앱(맥)이 PDF 저장 대화상자와 PDF 생성을 맡는다.
++      if (services.desktopFiles) { await services.desktopFiles.request('exportPdf'); return; }
+       await runPdfPrint(services);
+     },
+   },
+@@ -960,6 +972,8 @@
+     shortcutLabel: 'Ctrl+P',
+     canExecute: (ctx) => ctx.hasDocument,
+     async execute(services) {
++      // OpenHWP: 앱(맥)의 인쇄 창(미리보기·프린터 선택·PDF 저장)으로 인쇄한다.
++      if (services.desktopFiles) { await services.desktopFiles.request('print'); return; }
+       await runPrintPreview(services);
+     },
+   },
+diff --git a/rhwp-studio/src/desktop/desktop-host.ts b/rhwp-studio/src/desktop/desktop-host.ts
+--- a/rhwp-studio/src/desktop/desktop-host.ts
++++ b/rhwp-studio/src/desktop/desktop-host.ts
+@@ -5,7 +5,8 @@
+ 
+ export type DesktopFormat = 'hwp' | 'hwpx';
+ export type DesktopTheme = 'light' | 'dark' | 'highContrast';
+-type FileCommand = 'open' | 'save' | 'saveAs';
++// OpenHWP: print·exportPdf 는 앱(맥)이 쪽 SVG를 받아 PDF로 만들어 인쇄·저장한다.
++type FileCommand = 'open' | 'save' | 'saveAs' | 'print' | 'exportPdf';
+ type FileResult = 'saved' | 'completed' | 'cancelled' | 'failed';
+ type MessageId = number | string;
+ 
+@@ -40,7 +41,13 @@
+   discard(): Promise<void>;
+   theme(theme: DesktopTheme): void;
+   lock(): () => void;
++  /** OpenHWP: 인쇄·PDF용 쪽 SVG와 쪽 크기(px, 96dpi), 화면이 쓰는 앱 내장 글꼴 목록 */
++  printPages?(): DesktopPrintPages;
+ }
++
++export interface DesktopPrintPage { svg: string; width: number; height: number }
++export interface DesktopPrintFontFace { family: string; file: string; format: string; unicodeRange?: string }
++export interface DesktopPrintPages { fileName: string; pages: DesktopPrintPage[]; fontFaces: DesktopPrintFontFace[] }
+ 
+ interface IncomingDocument {
+   bytes: Uint8Array;
+@@ -341,6 +348,11 @@
+       case 'discard': return this.discard(params);
+       case 'release': this.clearTransfers(); return {};
+       case 'state': return this.editor.state();
++      case 'print.pages': {
++        this.assertIdle();
++        if (!this.editor.printPages) throw new Error('이 편집기는 인쇄 쪽을 내보낼 수 없습니다.');
++        return this.editor.printPages();
++      }
+       case 'theme': {
+         const { theme } = params;
+         if (theme !== 'light' && theme !== 'dark' && theme !== 'highContrast') {
+diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
+--- a/rhwp-studio/src/main.ts
++++ b/rhwp-studio/src/main.ts
+@@ -25,7 +25,7 @@
+   toolbarSplitItems,
+ } from '@/ui/toolbar-split-menu';
+ import { MenuBar } from '@/ui/menu-bar';
+-import { loadWebFonts, resolveCanvasKitFontPlan } from '@/core/font-loader';
++import { getRegisteredLocalFontFaces, loadWebFonts, resolveCanvasKitFontPlan } from '@/core/font-loader';
+ import { withCanvasKitSurfaceBlockers } from '@/core/canvaskit-document-preflight';
+ import { loadExtensionViewerSettings, type ExtensionViewerSettings } from '@/core/extension-settings';
+ import { CommandRegistry } from '@/command/registry';
+@@ -38,7 +38,7 @@
+ import type { EditorContext, CommandServices, EditorEditMode } from '@/command/types';
+ import { defaultShortcuts, matchShortcut } from '@/command/shortcut-map';
+ import { handleDocumentSelectAllShortcut, isTextEditingTarget } from '@/command/document-shortcut-guard';
+-import { confirmSaveBeforeReplacingDocument, fileCommands, flushDeferredPaginationBeforeExplicitOutput } from '@/command/commands/file';
++import { captureDesktopPrintPages, confirmSaveBeforeReplacingDocument, fileCommands, flushDeferredPaginationBeforeExplicitOutput } from '@/command/commands/file';
+ import { exportDocumentWithReportForFormat } from '@/command/save-document-format';
+ import { editCommands } from '@/command/commands/edit';
+ import { syncClipMenu, syncTextMarkMenu, syncToolboxMenu, viewCommands } from '@/command/commands/view';
+@@ -2385,6 +2385,14 @@
+     async discard() {
+       documentState.markClean('host-discard');
+       await autosaveManager.discardCurrentDraft('host-discard');
++    },
++    printPages() {
++      if (wasm.pageCount === 0) throw new Error('인쇄할 쪽이 없습니다.');
++      return {
++        fileName: wasm.fileName,
++        pages: captureDesktopPrintPages(commandServices),
++        fontFaces: getRegisteredLocalFontFaces(),
++      };
+     },
+     theme(theme) {
+       document.documentElement.dataset.rhwpDesktopTheme = theme;
+diff --git a/rhwp-studio/tests/desktop-host.test.ts b/rhwp-studio/tests/desktop-host.test.ts
+--- a/rhwp-studio/tests/desktop-host.test.ts
++++ b/rhwp-studio/tests/desktop-host.test.ts
+@@ -137,3 +137,18 @@
+   app.receive({ version: 1, kind: 'commandResult', id: 1, ok: true, result: 'saved' });
+   assert.equal(await result, 'saved');
+ });
++
++test('OpenHWP: print.pages returns page SVGs only while no file transfer is pending', async () => {
++  const app = createHost();
++  assert.equal((await app.send('print.pages')).ok, false); // 인쇄 쪽을 내보낼 수 없는 편집기
++  const pages = { fileName: 'a.hwp', pages: [{ svg: '<svg/>', width: 794, height: 1123 }], fontFaces: [] };
++  const editor = (app.host as unknown as { editor: DesktopEditor }).editor;
++  editor.printPages = () => pages;
++  const response = await app.send('print.pages');
++  assert.equal(response.ok, true);
++  assert.deepEqual(response.result, pages);
++  assert.equal((await app.send('export', { format: 'hwp' })).ok, true);
++  assert.equal((await app.send('print.pages')).ok, false); // 저장 전송 중에는 거절
++  assert.equal((await app.send('release')).ok, true);
++  assert.equal((await app.send('print.pages')).ok, true);
++});

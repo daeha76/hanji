@@ -35,14 +35,14 @@ final class EditorWindowController: NSWindowController, WKNavigationDelegate, WK
         // 평소 쓰는 OpenHWP가 켜져 있으면 점검 프로세스의 에디터가 아무 출력 없이 멈춘다.
         config.websiteDataStore = SelfTest.arguments == nil ? Self.editorDataStore : Self.selfTestDataStore
         #if DEBUG
-        if FreezeTest.enabled { config.websiteDataStore = FreezeTest.dataStore }
+        if FreezeTest.enabled || SelfTest.pdfCheckName != nil { config.websiteDataStore = FreezeTest.dataStore } // 점검은 평소 저장소를 안 건드린다
         #endif
         config.setURLSchemeHandler(StudioSchemeHandler(), forURLScheme: StudioSchemeHandler.scheme)
         let content = config.userContentController
         content.addUserScript(WKUserScript(source: StudioBridge.userScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         content.add(WeakScriptHandler(bridge), name: StudioBridge.handlerName)
         #if DEBUG
-        if FreezeTest.enabled {
+        if FreezeTest.enabled || SelfTest.pdfCheckName != nil {
             content.addUserScript(WKUserScript(source: Self.selfTestFontPromptDismiss, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
             // 앞선 점검이 강제 종료되며 남긴 복구본 안내도 바로 닫는다(점검 전용 저장소 안의 것)
             content.addUserScript(WKUserScript(source: Self.selfTestFontPromptDismiss.replacingOccurrences(of: "/글꼴/", with: "/복구/"), injectionTime: .atDocumentEnd, forMainFrameOnly: true))

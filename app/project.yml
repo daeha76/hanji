@@ -51,6 +51,8 @@ targets:
         buildPhase: resources
       - path: ../web/dist/THIRD_PARTY_LICENSES.md
         buildPhase: resources
+      - path: ../NOTICE.md            # 서드파티 고지(MIT 고지 전문 포함)를 앱에도 넣는다
+        buildPhase: resources
       - path: Icon/HwpDoc.icns
         buildPhase: resources
       - path: Icon/HwpxDoc.icns

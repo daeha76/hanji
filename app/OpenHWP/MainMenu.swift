@@ -50,6 +50,9 @@ enum MainMenu {
         menu.addItem(item("다른 이름으로 저장…", #selector(NSDocument.saveAs(_:)), "s", [.command, .shift]))
         menu.addItem(item("복귀…", #selector(NSDocument.revertToSaved(_:))))
         menu.addItem(.separator())
+        menu.addItem(item("PDF로 내보내기…", #selector(HwpFileDocument.exportPDF(_:))))
+        menu.addItem(item("인쇄…", #selector(NSDocument.printDocument(_:)), "p"))
+        menu.addItem(.separator())
         let backups = item("원본 백업 폴더 열기", #selector(BackupFolderTarget.open(_:)))
         backups.target = BackupFolderTarget.shared
         menu.addItem(backups)

@@ -9,5 +9,7 @@
 	<key>com.apple.security.app-sandbox</key><true/>
 	<key>com.apple.security.files.user-selected.read-write</key><true/>
 	<key>com.apple.security.network.client</key><true/>
+	<!-- 인쇄(파일 > 인쇄…): 샌드박스 앱이 프린터·인쇄 창을 쓰려면 필요하다 -->
+	<key>com.apple.security.print</key><true/>
 </dict>
 </plist>

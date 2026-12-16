@@ -72,6 +72,49 @@ enum SelfTest {
         second.close()
     }
 
+    /// PDF 점검: 실제 문서 열기(샌드박스가 허락한 파일)로 연 뒤 PDF 내보내기 경로(print.pages → PagePDFRenderer → 쓰기)를
+    /// 끝까지 돌린다. 저장 대화상자는 건너뛰고 앱 임시 폴더(샌드박스 안)에 쓴다. 인쇄 작업도 만들어 보되 인쇄 창은 띄우지 않는다.
+    ///   open -g -j -n --stdout <로그> --env OPENHWP_PDFTEST=<이름.pdf> -a <개발용 OpenHWP.app> <문서 복사본>
+    static var pdfCheckName: String? { ProcessInfo.processInfo.environment["OPENHWP_PDFTEST"] }
+
+    static func pdfCheck(_ controller: EditorWindowController, data: Data, name: String) async {
+        let start = Date()
+        func log(_ message: String) {
+            print(String(format: "[pdfcheck %.2fs] ", Date().timeIntervalSince(start)) + message)
+            fflush(stdout)
+        }
+        do {
+            try await pdfTest(controller, data: data, name: name, log: log)
+            log("PASS")
+            exit(0)
+        } catch {
+            log("FAIL \(error.localizedDescription)")
+            exit(1)
+        }
+    }
+
+    private static func pdfTest(_ controller: EditorWindowController, data: Data, name: String,
+                                log: (String) -> Void) async throws {
+        let t = Date()
+        let input = try PrintPages(try await controller.bridge.request("print.pages"))
+        log(String(format: "PDF: 쪽 %d개·글꼴 %d개 받음 (+%.2fs)", input.pages.count, input.fontFaces.count, Date().timeIntervalSince(t)))
+        let pdf = try await PagePDFRenderer().render(input)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        try PDFOutput.write(pdf, to: url)
+        let expected = try HwpDocument(data: data).pageCount
+        let first = pdf.page(at: 0)?.bounds(for: .mediaBox) ?? .zero
+        log(String(format: "PDF: %d쪽 (문서 %d쪽), 첫 쪽 %.1f×%.1fpt, 글자 %d자 (+%.2fs) → %@",
+                   pdf.pageCount, expected, first.width, first.height, pdf.string?.count ?? 0,
+                   Date().timeIntervalSince(t), url.path))
+        guard PDFOutput.printOperation(for: pdf, title: "점검") != nil else { throw PDFOutput.OutputError.printUnavailable }
+        log("PDF: 인쇄 작업 생성 확인")
+        // 샌드박스 밖에서 결과를 열어 볼 수 있게 PDF를 로그로도 내보낸다(점검용, 작은 파일만)
+        if let bytes = try? Data(contentsOf: url), bytes.count < 8_000_000 {
+            print("[pdfcheck-data] " + bytes.base64EncodedString()); fflush(stdout)
+        }
+        guard pdf.pageCount == expected else { throw PagePDFError.pageCountMismatch(expected, pdf.pageCount) }
+    }
+
     /// 실제 AppKit 경로(NSApp.sendEvent)로 ⌃N → T 를 보내 표 만들기 창이 뜨는지 본다.
     private static func keyTest(_ controller: EditorWindowController, log: (String) -> Void) async throws {
         guard let web = controller.bridge.webView, let window = web.window else { log("키 점검: 웹뷰 없음"); return }

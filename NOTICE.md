@@ -16,6 +16,39 @@ OpenHWP는 아래 오픈소스를 **활용**하는 독립 프로젝트예요. �
 - 빌드된 앱에는 rhwp의 `LICENSE`와 `THIRD_PARTY_LICENSES.md`(rhwp가 쓰는 라이브러리·글꼴 라이선스)가
   함께 들어가요(`app/project.yml` 참고).
 
+## PDF 내보내기·인쇄 구조 (alhangeul-macos)
+
+- 저장소: https://github.com/postmelee/alhangeul-macos (가져온 시점 커밋 `931fc24`, 2026-12-09)
+- 라이선스: MIT — Copyright (c) 2025-2026 Taegyu Lee
+- 쓰는 부분: 쪽 SVG를 화면 밖 WebView에서 한 쪽씩 PDF로 그려 묶는 구조, PDF 저장 대화상자·원자적 쓰기,
+  인쇄 용지 방향 판단, PDFKit 인쇄 작업 설정. 코드를 그대로 쓰지 않고 OpenHWP 구조와 앱 샌드박스에 맞게
+  옮겨 고쳤어요(`app/OpenHWP/PagePDFRenderer.swift`, `app/OpenHWP/PDFOutput.swift`).
+- 그 저장소의 이름·로고·글꼴 파일은 쓰지 않아요. OpenHWP는 그 프로젝트와 관련이 없는 독립 프로젝트예요.
+
+```text
+MIT License
+
+Copyright (c) 2025-2026 Taegyu Lee
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## 글꼴
 
 글꼴 파일은 이 저장소에 들어 있지 않아요. `web/build.sh`가 rhwp 저장소에서 받아 앱에 넣으며,
