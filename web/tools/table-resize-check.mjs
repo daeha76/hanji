@@ -1,4 +1,4 @@
-// 표 셀 하나 크기 조절(⌥⇧+←/→, 한컴 Shift) 무작위 점검 — 나눈 셀·합친 셀 표에서 여러 번 이어 조절해도
+// 표 셀 하나 크기 조절(⌥+←/→) 무작위 점검 — 나눈 셀·합친 셀 표에서 여러 번 이어 조절해도
 // "고른 셀의 경계와 그 선을 함께 쓰는 셀만 움직이고 나머지는 그대로"인지, 엔진 격자가 줄마다 맞는지,
 // 키가 무반응으로 멈추지 않는지, ⌘Z 한 번이 이어 누른 조절 전체를 되돌리는지 본다.
 // 끝 칸은 표 오른쪽 끝이라 모든 줄 끝 셀이 함께 움직이는 것이 정상이다.
@@ -77,7 +77,7 @@ for (const shape of ['split', 'merge']) {
       const ids = Object.keys(await snap(T)).map(Number);
       const target = ids[rnd(ids.length)]; const dir = rnd(2) ? 'ArrowRight' : 'ArrowLeft'; const n = 1 + rnd(3);
       const before = await snap(T);
-      await goCell(T, target); await press2('F5'); for (let k = 0; k < n; k++) await press2(dir, ['Alt', 'Shift']); await press2('Escape');
+      await goCell(T, target); await press2('F5'); for (let k = 0; k < n; k++) await press2(dir, ['Alt']); await press2('Escape');
       const after = await snap(T); hist.push([target, dir, n]);
       const oldX = before[target][2], newX = after[target][2];
       const moved = Math.abs(newX - oldX) > 0.5;
@@ -98,7 +98,7 @@ for (const shape of ['split', 'merge']) {
   const T = await newTable('split');
   const ids = Object.keys(await snap(T)).map(Number);
   const s0 = await stored(T);
-  await goCell(T, ids[2]); await press2('F5'); for (let k = 0; k < 4; k++) await press2('ArrowLeft', ['Alt', 'Shift']); await press2('Escape');
+  await goCell(T, ids[2]); await press2('F5'); for (let k = 0; k < 4; k++) await press2('ArrowLeft', ['Alt']); await press2('Escape');
   const s1 = await stored(T);
   await press2('z', ['Meta']); await page.waitForTimeout(200);
   const s2 = await stored(T);

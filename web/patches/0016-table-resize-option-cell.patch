@@ -1,0 +1,102 @@
+diff --git a/rhwp-studio/src/engine/hancom-table-keys.ts b/rhwp-studio/src/engine/hancom-table-keys.ts
+index 0f0e73dc2..afde3b577 100644
+--- a/rhwp-studio/src/engine/hancom-table-keys.ts
++++ b/rhwp-studio/src/engine/hancom-table-keys.ts
+@@ -92,14 +92,14 @@ function resolveCellBlock(e: KeyInput): TableKeyAction | null {
+   if (plain && e.key === 'F7') return { kind: 'select-line', axis: 'col' };
+   if (plain && e.key === 'F8') return { kind: 'select-line', axis: 'row' };
+   if (plain && e.key === 'Enter') return { kind: 'edit-mode' };
+-  // 한컴 도움말 [표 크기 조절] (사용자 신고 2026-12-15 "⌥←이 한글과 다르다"):
+-  //  ⌥+방향키 = 한컴 Alt — 블록이 든 칸(줄) 전체를 바꾸고 이웃 칸(줄)이 받는다. 표 크기 그대로.
+-  //  ⌥⇧+방향키 = 한컴 Shift — 고른 셀만 바꾸고 이웃 셀 하나가 받는다.
++  // 사용자 지정(2026-12-16 "선택된 셀만 움직여야"):
++  //  ⌥+방향키 = 고른 셀만 바꾸고 이웃 셀 하나가 받는다(한컴 Shift+방향키 동작).
++  //  ⌥⇧+방향키 = 블록이 든 칸(줄) 전체를 바꾸고 이웃 칸(줄)이 받는다(한컴 Alt+방향키 동작). 표 크기 그대로.
+   //  ⌘+방향키 = 한컴 Ctrl — 칸(줄) 전체를 바꾸고 표 크기가 변한다(navigation-keymap).
+   // Shift+방향키는 맥 관례대로 블록 넓히기(처음 셀 고정). 한컴처럼 크기 조절이면
+   // 여러 셀을 고르려던 사용자의 표가 망가졌다(사용자 신고 2026-12-15).
+   if (ARROWS.has(e.key) && e.altKey && !e.ctrlKey && !e.metaKey) {
+-    return { kind: 'resize-cell', key: e.key as ArrowKey, scope: e.shiftKey ? 'cell' : 'line' };
++    return { kind: 'resize-cell', key: e.key as ArrowKey, scope: e.shiftKey ? 'line' : 'cell' };
+   }
+   if (ARROWS.has(e.key) && e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) {
+     return { kind: 'extend-block', ...arrowDelta(e.key as ArrowKey) };
+diff --git a/rhwp-studio/tests/hancom-table-keys.test.ts b/rhwp-studio/tests/hancom-table-keys.test.ts
+index 591af56cc..37575cc0b 100644
+--- a/rhwp-studio/tests/hancom-table-keys.test.ts
++++ b/rhwp-studio/tests/hancom-table-keys.test.ts
+@@ -17,9 +17,9 @@ test('셀 블록 글자·기능 키', () => {
+   assert.deepEqual(resolveHancomTableKey(k({ key: 'F7', code: 'F7' }), block), { kind: 'select-line', axis: 'col' });
+   assert.deepEqual(resolveHancomTableKey(k({ key: 'F8', code: 'F8' }), block), { kind: 'select-line', axis: 'row' });
+   assert.deepEqual(resolveHancomTableKey(k({ key: 'Enter', code: 'Enter' }), block), { kind: 'edit-mode' });
+-  // 한컴 도움말: Alt = 칸 전체(이웃 칸이 받음), Shift = 그 셀만 → 맥은 ⌥ / ⌥⇧
+-  assert.deepEqual(resolveHancomTableKey(k({ key: 'ArrowRight', altKey: true }), block), { kind: 'resize-cell', key: 'ArrowRight', scope: 'line' });
+-  assert.deepEqual(resolveHancomTableKey(k({ key: 'ArrowLeft', altKey: true, shiftKey: true }), block), { kind: 'resize-cell', key: 'ArrowLeft', scope: 'cell' });
++  // 사용자 지정: ⌥ = 고른 셀만, ⌥⇧ = 칸(줄) 전체(이웃 칸이 받음)
++  assert.deepEqual(resolveHancomTableKey(k({ key: 'ArrowRight', altKey: true }), block), { kind: 'resize-cell', key: 'ArrowRight', scope: 'cell' });
++  assert.deepEqual(resolveHancomTableKey(k({ key: 'ArrowLeft', altKey: true, shiftKey: true }), block), { kind: 'resize-cell', key: 'ArrowLeft', scope: 'line' });
+   // Shift+방향키는 블록 넓히기(맥 관례) — 크기 조절이 아니다
+   assert.deepEqual(resolveHancomTableKey(k({ key: 'ArrowUp', shiftKey: true }), block), { kind: 'extend-block', dr: -1, dc: 0 });
+   assert.deepEqual(resolveHancomTableKey(k({ key: 'ArrowRight', shiftKey: true }), block), { kind: 'extend-block', dr: 0, dc: 1 });
+@@ -59,7 +59,7 @@ const grid = [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => ({ cellIdx: r * 3 + c
+ 
+ const one = (r: number, c: number) => ({ startRow: r, startCol: c, endRow: r, endCol: c });
+ 
+-test('⌥⇧+방향키(셀만): 셀 하나면 그 셀 경계만 움직이고 같은 줄 이웃이 받는다', () => {
++test('⌥+방향키(셀만): 셀 하나면 그 셀 경계만 움직이고 같은 줄 이웃이 받는다', () => {
+   assert.deepEqual(blockResizeUpdates(one(1, 1), grid, 'ArrowRight', 300), [{ cellIdx: 4, widthDelta: 300 }, { cellIdx: 5, widthDelta: -300 }]);
+   // 마지막 칸은 표 오른쪽 끝: 줄 너비가 모두 같아야 엔진이 격자를 유지하므로 모든 줄 끝 셀을 함께
+   assert.deepEqual(blockResizeUpdates(one(1, 2), grid, 'ArrowLeft', 300), [
+@@ -74,7 +74,7 @@ const splitGrid = [
+   { cellIdx: 6, row: 1, col: 3, rowSpan: 2, colSpan: 1 }, { cellIdx: 7, row: 2, col: 1, rowSpan: 1, colSpan: 1 }, { cellIdx: 8, row: 2, col: 2, rowSpan: 1, colSpan: 1 },
+ ];
+ 
+-test('⌥⇧+방향키(셀만): 여러 줄에 걸친 이웃이면 그 줄들의 같은 선 양쪽 셀을 함께 (줄 너비 합 유지)', () => {
++test('⌥+방향키(셀만): 여러 줄에 걸친 이웃이면 그 줄들의 같은 선 양쪽 셀을 함께 (줄 너비 합 유지)', () => {
+   // 위쪽 하위 칸 b2 오른쪽 경계 → 이웃 C(2줄)가 아래 줄까지 걸쳐 b4 도 함께 줄어야 한다
+   assert.deepEqual(blockResizeUpdates(one(1, 2), splitGrid, 'ArrowLeft', 300), [
+     { cellIdx: 5, widthDelta: -300 }, { cellIdx: 8, widthDelta: -300 }, { cellIdx: 6, widthDelta: 300 },
+@@ -87,14 +87,14 @@ test('⌥⇧+방향키(셀만): 여러 줄에 걸친 이웃이면 그 줄들의
+   ]);
+ });
+ 
+-test('⌥⇧+방향키(셀만): 셀이 최소 너비(200)보다 작아지지 않게 양쪽을 같은 양만', () => {
++test('⌥+방향키(셀만): 셀이 최소 너비(200)보다 작아지지 않게 양쪽을 같은 양만', () => {
+   const widths = new Map([[3, 8390], [4, 300], [7, 4195]]);
+   assert.deepEqual(blockResizeUpdates(one(1, 0), splitGrid, 'ArrowRight', 300, new Map(), new Map(), widths), [
+     { cellIdx: 3, widthDelta: 100 }, { cellIdx: 4, widthDelta: -100 }, { cellIdx: 7, widthDelta: -100 },
+   ]);
+ });
+ 
+-test('⌥⇧+방향키(셀만): 위아래 두 칸을 고르면 두 칸이 함께 넓어진다', () => {
++test('⌥+방향키(셀만): 위아래 두 칸을 고르면 두 칸이 함께 넓어진다', () => {
+   const range = { startRow: 0, startCol: 1, endRow: 1, endCol: 1 };
+   assert.deepEqual(blockResizeUpdates(range, grid, 'ArrowRight', 300), [
+     { cellIdx: 1, widthDelta: 300 }, { cellIdx: 4, widthDelta: 300 },
+@@ -127,7 +127,7 @@ test('이어 누르는 크기 키는 되돌리기 한 번으로 합친다', () =
+   assert.equal(canContinueResizeRun(run, { ...next, now: 1000 + RESIZE_RUN_WINDOW_MS }), false, '간격이 길면 새로 기록');
+ });
+ 
+-test('⌥⇧+방향키(셀만): 그 선을 쓰는 셀이 모두 움직이면 옆 선까지만 간다(칸 순서 뒤집힘 방지)', () => {
++test('⌥+방향키(셀만): 그 선을 쓰는 셀이 모두 움직이면 옆 선까지만 간다(칸 순서 뒤집힘 방지)', () => {
+   // 3칸 한 줄 + 아래 줄 [0+1 합침][2]: 위 줄 첫 선(1000)은 위 줄만 쓰므로 선 전체가 움직인다
+   const g2 = [
+     { cellIdx: 0, row: 0, col: 0, rowSpan: 1, colSpan: 1 }, { cellIdx: 1, row: 0, col: 1, rowSpan: 1, colSpan: 1 }, { cellIdx: 2, row: 0, col: 2, rowSpan: 1, colSpan: 1 },
+@@ -140,7 +140,7 @@ test('⌥⇧+방향키(셀만): 그 선을 쓰는 셀이 모두 움직이면 옆
+   assert.deepEqual(blockResizeUpdates(one(0, 1), g2, 'ArrowLeft', 300, new Map(), new Map(), widths), [{ cellIdx: 1, widthDelta: -300 }, { cellIdx: 2, widthDelta: 300 }]);
+ });
+ 
+-test('⌥+방향키(한컴 Alt): 칸 전체 너비가 바뀌고 오른쪽 이웃 칸이 받는다, 마지막 칸이면 표가 변한다', () => {
++test('⌥⇧+방향키(칸 전체): 칸 전체 너비가 바뀌고 오른쪽 이웃 칸이 받는다, 마지막 칸이면 표가 변한다', () => {
+   // 3줄×3칸, 셀 번호 = 줄*3+칸
+   const g3 = Array.from({ length: 9 }, (_, i) => ({ cellIdx: i, row: Math.floor(i / 3), col: i % 3, rowSpan: 1, colSpan: 1 }));
+   const w = new Map(g3.map((c) => [c.cellIdx, 3000]));
+@@ -154,7 +154,7 @@ test('⌥+방향키(한컴 Alt): 칸 전체 너비가 바뀌고 오른쪽 이웃
+   ]);
+ });
+ 
+-test('⌥+↑↓: 줄 높이가 바뀌고 아래 줄이 받는다(표 높이 그대로), 마지막 줄이면 표가 변한다', () => {
++test('⌥⇧+↑↓: 줄 높이가 바뀌고 아래 줄이 받는다(표 높이 그대로), 마지막 줄이면 표가 변한다', () => {
+   const g2 = Array.from({ length: 4 }, (_, i) => ({ cellIdx: i, row: Math.floor(i / 2), col: i % 2, rowSpan: 1, colSpan: 1 }));
+   const rendered = new Map(g2.map((c) => [c.cellIdx, 40])); // 40px = 3000
+   const stored = new Map(g2.map((c) => [c.cellIdx, 3000]));

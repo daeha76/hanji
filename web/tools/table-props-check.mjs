@@ -45,11 +45,11 @@ const props = async (T, list) => Promise.all(list.map((c) => t('cp', T, c.i)));
 const dialogOk = async () => { await t('ok'); await wait(300); };
 
 // ── 1. 여러 셀 크기 ──
-await test('여러 셀 크기', '2×2 블록 ⌥⇧→(한컴 Shift): 고른 두 줄만 블록 오른쪽 경계가 움직임(옆 칸이 받아 줌), 아래 줄·표 폭 그대로', async () => {
+await test('여러 셀 크기', '2×2 블록 ⌥→: 고른 두 줄만 블록 오른쪽 경계가 움직임(옆 칸이 받아 줌), 아래 줄·표 폭 그대로', async () => {
   const T = await fresh(3, 4); const s0 = await t('snap', T);
   const edges = (s, r) => { let x = 0; return s.cells.filter((c) => c.r === r).sort((a, b) => a.c - b.c).map((c) => (x += c.w)); };
   const B = edges(s0, 0)[1]; const W0 = edges(s0, 0).at(-1);
-  await block(T, 0, 0, 1, 1); await key('Alt+Shift+ArrowRight', 3); await wait(200);
+  await block(T, 0, 0, 1, 1); await key('Alt+ArrowRight', 3); await wait(200);
   const s = await t('snap', T); const e = [0, 1, 2].map((r) => edges(s, r)); const near = (arr, v) => arr.some((x) => Math.abs(x - v) < 3);
   const moved = e[0].find((x) => x > B + 3 && x < B + 3000);
   const ok = moved && near(e[1], moved) && !near(e[0], B) && !near(e[1], B) && near(e[2], B) && e.every((a) => Math.abs(a.at(-1) - W0) < 3);
