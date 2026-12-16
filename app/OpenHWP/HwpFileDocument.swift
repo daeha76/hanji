@@ -184,7 +184,7 @@ final class HwpFileDocument: NSDocument {
             return
         }
         #if DEBUG
-        DiagLog.write("save.시작 op=\(saveOperation.rawValue)")
+        DiagLog.write("save.시작 op=\(saveOperation.rawValue) 위치=\(url.path) 원본=\(fileURL?.path ?? "-")")
         let diagDone: (Error?) -> Void = { error in DiagLog.write("save.끝 error=\(String(describing: error))") ; completionHandler(error) }
         let completionHandler = diagDone
         #endif
@@ -233,22 +233,30 @@ final class HwpFileDocument: NSDocument {
         }
     }
 
-    /// 검사를 마친 바이트를 디스크에 쓴다. NSDocument 의 writeSafely(임시 파일 → 원자적 교체)를 바로 부른다.
+    /// 검사를 마친 바이트를 디스크에 쓴다 (임시 파일 → 원자적 교체).
     /// super.save(to:…)를 비동기로 다시 부르면 바깥 저장이 잡고 있는 파일 접근을 기다리느라
     /// 자동 저장이 영영 끝나지 않았다 → 편집기 잠금이 남고(키 안 먹음) 닫기가 앱 전체를 멈췄다.
+    /// writeSafely 를 바로 부르면 앱 샌드박스에서 "이름.sb-…" 임시 파일이 원본 옆에 남아서,
+    /// 교체용 임시 폴더(itemReplacementDirectory)에 쓴 뒤 replaceItemAt 으로 바꾼다.
     private func writeVerified(to url: URL, ofType typeName: String, for op: NSDocument.SaveOperationType,
                                completion: @escaping (Error?) -> Void) {
-        // writeSafely 는 옛 파일을 "이름~.확장자"로 남긴다(super.save 는 끝나면 지운다). 원래 없던 것만 지운다.
-        let backupURL = URL(fileURLWithPath: url.deletingPathExtension().path + "~." + url.pathExtension)
-        let hadBackup = FileManager.default.fileExists(atPath: backupURL.path)
+        let fm = FileManager.default
         do {
-            try writeSafely(to: url, ofType: typeName, for: op)
-            if !hadBackup { try? FileManager.default.removeItem(at: backupURL) }
-            #if DEBUG
-            DiagLog.write("save.백업 \(backupURL.lastPathComponent) 있었음=\(hadBackup) 지금=\(FileManager.default.fileExists(atPath: backupURL.path))")
-            #endif
+            let bytes = try data(ofType: typeName)
+            if fm.fileExists(atPath: url.path) {
+                let dir = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
+                defer { try? fm.removeItem(at: dir) }
+                let temp = dir.appendingPathComponent(url.lastPathComponent)
+                try bytes.write(to: temp)
+                _ = try fm.replaceItemAt(url, withItemAt: temp)
+            } else {
+                try bytes.write(to: url) // 새 파일: 덮어쓸 원본이 없다
+            }
             completion(nil)
         } catch {
+            #if DEBUG
+            DiagLog.write("save.쓰기 실패 \(error)")
+            #endif
             completion(error)
         }
     }

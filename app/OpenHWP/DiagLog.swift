@@ -18,8 +18,12 @@ enum DiagLog {
         return f
     }()
 
+    /// 점검 모드에서는 표준 출력에도 낸다 (샌드박스 앱의 diag.log는 앱 컨테이너 안이라 점검 스크립트가 못 읽음)
+    private static let echo = ProcessInfo.processInfo.environment["OPENHWP_FREEZETEST"] == "1"
+
     static func write(_ line: String) {
         let text = "\(formatter.string(from: Date())) \(line)\n"
+        if echo, !line.hasPrefix("[freeze"), !line.hasPrefix("watchdog") { print("[diag] " + line); fflush(stdout) }
         queue.async {
             if let h = try? FileHandle(forWritingTo: url) {
                 h.seekToEndOfFile(); h.write(Data(text.utf8)); try? h.close()
@@ -207,8 +211,12 @@ enum FreezeTest {
             if let url = doc.fileURL, let type = doc.fileType {
                 key("s")
                 let e1: Error? = await withCheckedContinuation { c in doc.save(to: url, ofType: type, for: .saveOperation) { c.resume(returning: $0) } }
-                log("직접 저장 error=\(String(describing: e1)) edited=\(doc.isDocumentEdited)")
-                let other = url.deletingLastPathComponent().appendingPathComponent("t1-copy." + url.pathExtension)
+                let tilde = URL(fileURLWithPath: url.deletingPathExtension().path + "~." + url.pathExtension)
+                log("직접 저장 error=\(String(describing: e1)) edited=\(doc.isDocumentEdited) "
+                    + "물결백업남음=\(FileManager.default.fileExists(atPath: tilde.path)) "
+                    + "원본백업=\(FileManager.default.fileExists(atPath: OrigBackup.backupURL(for: url).path))")
+                // 샌드박스에서는 사용자가 고르지 않은 폴더에 못 쓰므로 사본은 앱 임시 폴더에 둔다
+                let other = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("t1-copy." + url.pathExtension)
                 let e2: Error? = await withCheckedContinuation { c in doc.save(to: other, ofType: type, for: .saveToOperation) { c.resume(returning: $0) } }
                 log("사본 저장 error=\(String(describing: e2)) 파일=\(FileManager.default.fileExists(atPath: other.path))")
             }

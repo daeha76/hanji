@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
-<!-- 앱은 샌드박스 없이 Developer ID + 강화 런타임으로 배포한다.
-     원본 옆에 .orig 백업을 만들려면(plan D3) 선택한 파일 밖의 같은 폴더에 써야 해서
-     샌드박스를 쓰지 않는다. Quick Look 확장은 샌드박스 필수라 별도로 켠다. -->
-<dict/>
+<!-- 앱스토어·직접 배포(DMG) 모두 같은 샌드박스 앱. 문서는 사용자가 고른 파일(열기·저장 대화상자, Finder에서 열기)만
+     읽고 쓴다. 원본 백업(plan D3)은 원본 옆이 아니라 앱 전용 폴더에 둔다(OrigBackup.swift).
+     network.client: 샌드박스에서 WKWebView가 웹 프로세스를 띄우는 데 꼭 필요하다(없으면 편집 화면이 안 뜬다).
+     실제 접속은 하지 않는다: 편집 화면은 앱 안의 파일만 쓰고 문서를 밖으로 보내지 않는다. -->
+<dict>
+	<key>com.apple.security.app-sandbox</key><true/>
+	<key>com.apple.security.files.user-selected.read-write</key><true/>
+	<key>com.apple.security.network.client</key><true/>
+</dict>
 </plist>

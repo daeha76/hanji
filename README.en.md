@@ -21,7 +21,7 @@ with a focus on keeping the **familiar Hancom keyboard shortcuts**.
 
 ## Features
 
-- **Open, edit and save HWP and HWPX** in their original format. Saved bytes are re-opened and verified before writing, and a `.orig` backup is kept on the first save.
+- **Open, edit and save HWP and HWPX** in their original format. Saved bytes are re-opened and verified before writing, and a `.orig` copy of the original is kept on the first save, in the app's own folder (File → "원본 백업 폴더 열기").
 - **Hancom shortcuts**: matching Hancom Office (Windows) shortcuts and editing behavior. See [docs/hancom-shortcuts.md](docs/hancom-shortcuts.md) (Korean).
 - **Offline**: your documents never leave your Mac.
 - **Quick Look** preview in Finder.

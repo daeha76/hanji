@@ -7,10 +7,11 @@
 set -u
 APP="$1"; SRC="$2"; MODE="$3"
 WORK="$(mktemp -d)"; ext="${SRC##*.}"; cp "$SRC" "$WORK/t1.$ext"
-LOG=~/Library/Logs/OpenHWP/diag.log; mkdir -p "$(dirname "$LOG")"; : > "$LOG"
-open -g -j -n --env OPENHWP_FREEZETEST=1 --env FT_MODE="$MODE" -a "$APP" "$WORK/t1.$ext"
+# 샌드박스 앱의 diag.log는 앱 컨테이너 안이라 밖에서 못 읽는다 → 점검 출력(표준 출력)을 받는다
+LOG="$WORK/out.log"; : > "$LOG"
+open -g -j -n --stdout "$LOG" --stderr "$LOG" --env OPENHWP_FREEZETEST=1 --env FT_MODE="$MODE" -a "$APP" "$WORK/t1.$ext" --args -ApplePersistenceIgnoreState YES   # 지난 점검 창 복원 막기
 for _ in $(seq 1 30); do sleep 1; pgrep -f "$APP/Contents/MacOS/OpenHWP" >/dev/null || break; done
 pkill -f "$APP/Contents/MacOS/OpenHWP" && echo "(시간 초과로 종료)"
-grep -E "freeze|watchdog" "$LOG" | cut -c26-200
+grep -E "freeze|watchdog|앱 종료" "$LOG" | cut -c1-200
 cmp -s "$SRC" "$WORK/t1.$ext" && echo "파일: 그대로" || echo "파일: 저장됨"
 rm -rf "$WORK"

@@ -49,6 +49,10 @@ enum MainMenu {
         menu.addItem(item("저장", #selector(NSDocument.save(_:)), "s"))
         menu.addItem(item("다른 이름으로 저장…", #selector(NSDocument.saveAs(_:)), "s", [.command, .shift]))
         menu.addItem(item("복귀…", #selector(NSDocument.revertToSaved(_:))))
+        menu.addItem(.separator())
+        let backups = item("원본 백업 폴더 열기", #selector(BackupFolderTarget.open(_:)))
+        backups.target = BackupFolderTarget.shared
+        menu.addItem(backups)
         return menu
     }
 
@@ -67,4 +71,10 @@ enum MainMenu {
         menu.addItem(item("확대/축소", #selector(NSWindow.performZoom(_:))))
         return menu
     }
+}
+
+/// 메뉴 항목의 대상 (AppDelegate와 따로 둔다)
+final class BackupFolderTarget: NSObject {
+    nonisolated(unsafe) static let shared = BackupFolderTarget()
+    @objc func open(_ sender: Any?) { MainActor.assumeIsolated { OrigBackup.revealFolder() } }
 }
