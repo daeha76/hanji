@@ -62,7 +62,7 @@ targets:
       - package: HwpKit
     settings:
       base:
-        PRODUCT_NAME: OpenHWP
+        PRODUCT_NAME: Hanji          # 앱 이름 한지(Hanji), 대하 결정 2026-12-16. 표시 이름은 Info.plist·InfoPlist.strings
         PRODUCT_BUNDLE_IDENTIFIER: dev.openhwp.OpenHWP
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon   # 앱스토어는 에셋 카탈로그 아이콘 필요 (Icon/AppIcon.icns에서 뽑음)
         INFOPLIST_FILE: OpenHWP/Info.plist

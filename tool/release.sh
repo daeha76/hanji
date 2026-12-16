@@ -105,20 +105,20 @@ fi
 if want dmg; then
   xcodebuild -exportArchive -archivePath "$WORK/OpenHWP.xcarchive" -exportPath "$WORK/export" \
     -exportOptionsPlist "$(export_plist developer-id)" "${auth[@]}" -quiet
-  APP_PATH="$WORK/export/OpenHWP.app"
+  APP_PATH="$WORK/export/Hanji.app"
   codesign --verify --deep --strict "$APP_PATH"
   codesign -dv "$APP_PATH" 2>&1 | grep -q "Authority=Developer ID Application" \
     || { echo "✗ Developer ID 서명이 아니에요" >&2; exit 1; }
 
   notarize() { xcrun notarytool submit "$1" "${notary_auth[@]}" --wait --timeout 30m; }
   # 앱을 먼저 공증·스테이플해 두면 DMG 밖으로 꺼낸 뒤 인터넷 없이 처음 열어도 통과한다
-  ditto -c -k --keepParent "$APP_PATH" "$WORK/OpenHWP.zip"
-  notarize "$WORK/OpenHWP.zip"
+  ditto -c -k --keepParent "$APP_PATH" "$WORK/Hanji.zip"
+  notarize "$WORK/Hanji.zip"
   xcrun stapler staple "$APP_PATH"
 
-  DMG="$WORK/OpenHWP-$name-$num.dmg"
+  DMG="$WORK/Hanji-$name-$num.dmg"
   mkdir -p "$WORK/dmg"; cp -R "$APP_PATH" "$WORK/dmg/"; ln -s /Applications "$WORK/dmg/Applications"
-  hdiutil create -quiet -volname "OpenHWP $name" -srcfolder "$WORK/dmg" -fs HFS+ -format UDZO "$DMG"
+  hdiutil create -quiet -volname "한지 $name" -srcfolder "$WORK/dmg" -fs HFS+ -format UDZO "$DMG"
   # DMG 자체 서명은 키체인에 Developer ID 키가 있을 때만 (클라우드 서명이면 건너뜀, 공증·스테이플은 그대로 됨)
   ident=$(security find-identity -v -p codesigning | sed -nE 's/.*"(Developer ID Application: [^"]+)".*/\1/p' | head -1)
   [[ -n "$ident" ]] && codesign --sign "$ident" --timestamp "$DMG"
@@ -129,7 +129,7 @@ if want dmg; then
   publish_release "$APP" "$APP" "$name" "$num" "$DMG"
   if [[ "${GH_RELEASE:-1}" == 1 ]]; then
     gh release create "$TAG" "$DMG" --draft --prerelease --target "$(git rev-parse HEAD)" \
-      --title "OpenHWP $name (빌드 $num) 베타" --notes-file tool/release-notes.md
+      --title "한지 $name (빌드 $num) 베타" --notes-file tool/release-notes.md
     echo "  → GitHub Releases 초안: $TAG (공개는 GitHub에서 직접 Publish)"
   fi
 fi

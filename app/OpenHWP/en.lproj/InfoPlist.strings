@@ -1,0 +1,3 @@
+/* App name shown in Finder and the Dock */
+"CFBundleDisplayName" = "Hanji";
+"CFBundleName" = "Hanji";

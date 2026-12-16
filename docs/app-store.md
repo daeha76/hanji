@@ -7,21 +7,22 @@ App Store Connect에 넣을 값을 모아 둔 곳이에요. 바뀌면 여기부�
 | 항목 | 값 |
 |---|---|
 | 플랫폼 | macOS |
-| 이름 | OpenHWP |
+| 이름 | 한지 (영문 Hanji). 스토어 이름은 App Store Connect 등록 이름을 따름 |
 | 기본 언어 | 한국어 |
 | 번들 ID | `dev.openhwp.OpenHWP` |
 | SKU | `openhwp-mac` |
+| App Store Connect 앱 ID | 6848215846 |
 | 사용자 액세스 | 전체 액세스 |
 
 ## 앱 정보
 
 | 항목 | 값 |
 |---|---|
-| 부제 (30자) | 맥에서 한글 문서 열고 편집하기 |
+| 부제 (30자) | 맥에서 쓰는 한글 편집기 |
 | 카테고리 | 생산성 (보조: 비즈니스) |
 | 연령 등급 | 4+ (설문 모두 "없음") |
 | 가격 | 무료 |
-| 저작권 | © 2026 대하 (daeha76) and OpenHWP contributors |
+| 저작권 | © 2026 대하 (daeha76) |
 | 개인정보 처리방침 URL | https://github.com/daeha76/openhwp/blob/main/docs/privacy.md |
 | 지원 URL | https://github.com/daeha76/openhwp/issues |
 | 마케팅 URL | https://github.com/daeha76/openhwp |
@@ -30,7 +31,7 @@ App Store Connect에 넣을 값을 모아 둔 곳이에요. 바뀌면 여기부�
 
 ## 프로모션 텍스트 (170자)
 
-맥에서 HWP·HWPX 문서를 무료로 열고 고치세요. 한컴 단축키를 그대로 쓰고, Finder에서 스페이스바로 미리 볼 수 있어요. 지금은 베타예요.
+한지로 맥에서 HWP·HWPX 문서를 무료로 열고 고치세요. 한컴 단축키를 그대로 쓰고, Finder에서 스페이스바로 미리 볼 수 있어요. 지금은 베타예요.
 
 ## 설명
 
@@ -49,16 +50,16 @@ Windows 한글이나 유료 서비스 없이 맥에서 바로 한글 문서를 �
 아직 베타 테스트 단계예요. 기능이 자주 바뀌고 버그가 있을 수 있어요. 중요한 문서는 사본으로 작업해 주세요.
 
 오픈소스
-OpenHWP는 MIT 라이선스 오픈소스예요. 소스 코드, 버그 제보, 기여는 GitHub에서 할 수 있어요.
+한지는 MIT 라이선스 오픈소스예요(프로젝트 이름 OpenHWP). 소스 코드, 버그 제보, 기여는 GitHub에서 할 수 있어요.
 https://github.com/daeha76/openhwp
 
 고지
-OpenHWP는 rhwp(MIT, © Edward Kim)를 엔진·편집 화면으로 사용하는 독립 프로젝트예요.
-"한글", "한컴", "HWP", "HWPX"는 주식회사 한글과컴퓨터의 등록 상표예요. OpenHWP는 한글과컴퓨터와 관련이 없고, 보증이나 후원을 받지 않아요.
+한지는 rhwp(MIT, © Edward Kim)를 엔진·편집 화면으로 사용하는 독립 프로젝트예요.
+"한글", "한컴", "HWP", "HWPX"는 주식회사 한글과컴퓨터의 등록 상표예요. 한지는 한글과컴퓨터와 관련이 없고, 보증이나 후원을 받지 않아요.
 
 ## 키워드 (100바이트, 쉼표)
 
-한글,hwp,hwpx,문서,편집기,워드,한컴,뷰어,오픈소스,오피스
+한글,hwp,hwpx,문서,편집기,워드,뷰어,오픈소스,오피스,맥
 
 ## 이번 버전의 새로운 기능
 
@@ -66,7 +67,7 @@ OpenHWP는 rhwp(MIT, © Edward Kim)를 엔진·편집 화면으로 사용하는 
 
 ## 심사 메모 (App Review에게)
 
-This is a free, open-source (MIT) editor for HWP/HWPX documents, the standard Korean word-processor format.
+Hanji (한지) is a free, open-source (MIT) editor for HWP/HWPX documents, the standard Korean word-processor format.
 No account or login is required. The app works fully offline and never sends documents anywhere.
 To test: open any .hwp or .hwpx file (File > Open), or create a new document (File > New).
 Sample documents: https://github.com/daeha76/openhwp/tree/main/core/tests/fixtures
