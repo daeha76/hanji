@@ -1,4 +1,6 @@
 // OpenHWP 아이콘 생성기: 1024px 원본을 그려 .icns로 묶는다.
+// 앱 아이콘을 바꾸면 OpenHWP/Assets.xcassets/AppIcon.appiconset 도 다시 만든다:
+//   iconutil -c iconset AppIcon.icns -o /tmp/AppIcon.iconset && cp /tmp/AppIcon.iconset/*.png ../OpenHWP/Assets.xcassets/AppIcon.appiconset/
 //   swift make-icon.swift <출력 폴더>
 // 앱 아이콘(AppIcon)과 문서 아이콘(HwpDoc: HWP, HwpxDoc: HWPX)을 만든다.
 // 한컴 아이콘(파란색 ㅎ)과 헷갈리지 않게 청록 계열 + 종이 모양을 쓴다.

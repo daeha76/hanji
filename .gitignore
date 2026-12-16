@@ -17,3 +17,6 @@ app/OpenHWP.xcodeproj/
 
 # 릴리스 빌드 작업 폴더 (tool/release.sh)
 build/
+
+# App Store Connect API 키 (저장소 밖에 두지만 혹시 몰라서)
+*.p8
