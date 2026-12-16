@@ -24,7 +24,7 @@
 
 ## 문의
 
-이슈 게시판: https://github.com/daeha76/openhwp/issues
+이슈 게시판: https://github.com/daeha76/hanji/issues
 
 ---
 
@@ -32,4 +32,4 @@
 
 Effective: December 16, 2026
 
-**Hanji does not collect any personal data.** Documents are opened and saved only on your Mac and are never sent anywhere. There are no accounts, ads, analytics or usage statistics, and the app does not connect to the internet. A one-time copy of an original document is kept in the app's own folder on your Mac when you first save over it (File → "원본 백업 폴더 열기"). Questions: https://github.com/daeha76/openhwp/issues
+**Hanji does not collect any personal data.** Documents are opened and saved only on your Mac and are never sent anywhere. There are no accounts, ads, analytics or usage statistics, and the app does not connect to the internet. A one-time copy of an original document is kept in the app's own folder on your Mac when you first save over it (File → "원본 백업 폴더 열기"). Questions: https://github.com/daeha76/hanji/issues

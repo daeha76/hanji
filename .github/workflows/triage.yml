@@ -41,6 +41,6 @@ jobs:
           pr_message: |
             첫 PR을 보내 주셔서 고마워요! 🎉
             처음 기여하는 분의 PR은 메인테이너가 승인한 뒤 자동 검사(빌드·테스트·CodeQL)가 돌아요.
-            [CONTRIBUTING.md](https://github.com/daeha76/openhwp/blob/main/CONTRIBUTING.md)의 체크리스트도 확인해 주세요.
+            [CONTRIBUTING.md](https://github.com/daeha76/hanji/blob/main/CONTRIBUTING.md)의 체크리스트도 확인해 주세요.
 
             Thanks for your first pull request! CI will run after a maintainer approves it.

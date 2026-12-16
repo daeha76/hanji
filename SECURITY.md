@@ -8,7 +8,7 @@
 
 **보안 문제는 공개 이슈로 올리지 마세요.**
 
-GitHub의 [비공개 취약점 제보](https://github.com/daeha76/openhwp/security/advisories/new)로 알려 주세요.
+GitHub의 [비공개 취약점 제보](https://github.com/daeha76/hanji/security/advisories/new)로 알려 주세요.
 (Please report vulnerabilities privately via GitHub Security Advisories.)
 
 다음 내용을 적어 주시면 빠르게 확인할 수 있어요.

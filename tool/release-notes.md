@@ -1,4 +1,4 @@
-> **⚠️ 베타 테스트 버전이에요.** 기능이 자주 바뀌고 버그가 있을 수 있어요. 중요한 문서는 꼭 사본으로 작업해 주세요. 문제는 [이슈](https://github.com/daeha76/openhwp/issues)로 알려 주세요.
+> **⚠️ 베타 테스트 버전이에요.** 기능이 자주 바뀌고 버그가 있을 수 있어요. 중요한 문서는 꼭 사본으로 작업해 주세요. 문제는 [이슈](https://github.com/daeha76/hanji/issues)로 알려 주세요.
 
 ## 설치
 
@@ -11,4 +11,4 @@
 
 ## 고지
 
-한지(프로젝트 이름 OpenHWP)는 [rhwp](https://github.com/edwardkim/rhwp)(MIT, © Edward Kim)를 엔진·에디터 화면으로 사용하는 독립 프로젝트예요. 서드파티 라이선스는 앱 안과 저장소의 [NOTICE.md](https://github.com/daeha76/openhwp/blob/main/NOTICE.md)에 있어요. "한글", "한컴", "HWP", "HWPX"는 주식회사 한글과컴퓨터의 등록 상표예요. 한지는 한글과컴퓨터와 관련이 없는 독립 프로젝트예요.
+한지(프로젝트 이름 OpenHWP)는 [rhwp](https://github.com/edwardkim/rhwp)(MIT, © Edward Kim)를 엔진·에디터 화면으로 사용하는 독립 프로젝트예요. 서드파티 라이선스는 앱 안과 저장소의 [NOTICE.md](https://github.com/daeha76/hanji/blob/main/NOTICE.md)에 있어요. "한글", "한컴", "HWP", "HWPX"는 주식회사 한글과컴퓨터의 등록 상표예요. 한지는 한글과컴퓨터와 관련이 없는 독립 프로젝트예요.

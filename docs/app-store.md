@@ -23,9 +23,9 @@ App Store Connect에 넣을 값을 모아 둔 곳이에요. 바뀌면 여기부�
 | 연령 등급 | 4+ (설문 모두 "없음") |
 | 가격 | 무료 |
 | 저작권 | © 2026 대하 (daeha76) |
-| 개인정보 처리방침 URL | https://github.com/daeha76/openhwp/blob/main/docs/privacy.md |
-| 지원 URL | https://github.com/daeha76/openhwp/issues |
-| 마케팅 URL | https://github.com/daeha76/openhwp |
+| 개인정보 처리방침 URL | https://github.com/daeha76/hanji/blob/main/docs/privacy.md |
+| 지원 URL | https://github.com/daeha76/hanji/issues |
+| 마케팅 URL | https://github.com/daeha76/hanji |
 | 앱 개인정보 (영양 성분표) | **데이터를 수집하지 않음** |
 | 수출 규정 | 표준 외 암호화 없음 (Info.plist `ITSAppUsesNonExemptEncryption = NO`) |
 
@@ -51,7 +51,7 @@ Windows 한글이나 유료 서비스 없이 맥에서 바로 한글 문서를 �
 
 오픈소스
 한지는 MIT 라이선스 오픈소스예요(프로젝트 이름 OpenHWP). 소스 코드, 버그 제보, 기여는 GitHub에서 할 수 있어요.
-https://github.com/daeha76/openhwp
+https://github.com/daeha76/hanji
 
 고지
 한지는 rhwp(MIT, © Edward Kim)를 엔진·편집 화면으로 사용하는 독립 프로젝트예요.
@@ -70,7 +70,7 @@ https://github.com/daeha76/openhwp
 Hanji (한지) is a free, open-source (MIT) editor for HWP/HWPX documents, the standard Korean word-processor format.
 No account or login is required. The app works fully offline and never sends documents anywhere.
 To test: open any .hwp or .hwpx file (File > Open), or create a new document (File > New).
-Sample documents: https://github.com/daeha76/openhwp/tree/main/core/tests/fixtures
+Sample documents: https://github.com/daeha76/hanji/tree/main/core/tests/fixtures
 The editor UI is bundled HTML/JavaScript shown in a WKWebView and loaded only from the app bundle.
 
 ## 스크린샷

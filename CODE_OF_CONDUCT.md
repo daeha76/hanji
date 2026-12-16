@@ -13,7 +13,7 @@ OpenHWP는 [Contributor Covenant 2.1](https://www.contributor-covenant.org/versi
 
 이 강령은 저장소의 이슈, PR, 토론 등 모든 프로젝트 공간에 적용돼요.
 위반 사례는 메인테이너([@daeha76](https://github.com/daeha76))에게 GitHub의
-[비공개 보안 제보](https://github.com/daeha76/openhwp/security/advisories/new)나 개인 메시지로 알려 주세요.
+[비공개 보안 제보](https://github.com/daeha76/hanji/security/advisories/new)나 개인 메시지로 알려 주세요.
 신고 내용과 신고자는 비밀로 다뤄요.
 
 메인테이너는 위반 정도에 따라 경고, 일시 참여 제한, 영구 차단 등의 조치를 할 수 있어요.
