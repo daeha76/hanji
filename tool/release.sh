@@ -108,7 +108,7 @@ if want dmg; then
   APP_PATH="$WORK/export/Hanji.app"
   codesign --verify --deep --strict "$APP_PATH"
   # grep -q가 먼저 끝나면 pipefail에 걸리므로 출력을 받아 두고 검사한다
-  sig=$(codesign -dv "$APP_PATH" 2>&1)
+  sig=$(codesign -dvv "$APP_PATH" 2>&1)   # 서명자(Authority)는 -dvv부터 나온다
   [[ "$sig" == *"Authority=Developer ID Application"* ]] || { echo "✗ Developer ID 서명이 아니에요" >&2; exit 1; }
 
   notarize() { xcrun notarytool submit "$1" "${notary_auth[@]}" --wait --timeout 30m; }
