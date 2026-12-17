@@ -78,6 +78,7 @@ final class EditorWindowController: NSWindowController, WKNavigationDelegate, WK
         #if DEBUG
         diagWatch = DiagWatch(webView: webView)
         DraftCleaner.run(webView: webView, bridge: bridge)
+        ShotTest.attach(self)
         #endif
         Task { await loadStudio() }
     }
