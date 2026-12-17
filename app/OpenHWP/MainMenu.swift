@@ -33,6 +33,7 @@ enum MainMenu {
         let name = info["CFBundleDisplayName"] as? String ?? ProcessInfo.processInfo.processName
         let menu = NSMenu(title: name)
         menu.addItem(item("\(name)에 관하여", #selector(AppDelegate.showAbout(_:))))
+        if let update = Updater.menuItem() { menu.addItem(update) }   // 직접 배포판(DMG)만
         menu.addItem(.separator())
         menu.addItem(item("\(name) 가리기", #selector(NSApplication.hide(_:)), "h"))
         menu.addItem(item("기타 가리기", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]))
