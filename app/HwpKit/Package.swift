@@ -3,7 +3,8 @@
 // 앱(Xcode 프로젝트)과 Quick Look 확장이 이 패키지를 공유한다.
 import PackageDescription
 
-let coreLibDir = Context.packageDirectory + "/../../core/target/release"
+// 유니버설(arm64 + x86_64) 정적 라이브러리. app/scripts/build-core.sh가 만든다.
+let coreLibDir = Context.packageDirectory + "/../../core/target/universal"
 
 let package = Package(
     name: "HwpKit",

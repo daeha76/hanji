@@ -23,6 +23,9 @@
 - 쓰는 부분: 쪽 SVG를 화면 밖 WebView에서 한 쪽씩 PDF로 그려 묶는 구조, PDF 저장 대화상자·원자적 쓰기,
   인쇄 용지 방향 판단, PDFKit 인쇄 작업 설정. 코드를 그대로 쓰지 않고 한지 구조와 앱 샌드박스에 맞게
   옮겨 고쳤어요(`app/OpenHWP/PagePDFRenderer.swift`, `app/OpenHWP/PDFOutput.swift`).
+- Spotlight 가져오기(`app/Spotlight/Importer.c`): CFPlugIn mdimporter 구조, 파일을 안전하게 읽는 방식
+  (일반 파일만·크기 상한·읽는 중 바뀌면 거부), 다시 색인할 때 이전 본문을 지우는 계약을 그 저장소의
+  `Sources/SpotlightImporter/Importer.m`에서 가져와 한지 코어(`hwp_extract_text`)에 맞게 C로 옮겼어요.
 - 그 저장소의 이름·로고·글꼴 파일은 쓰지 않아요. 한지는 그 프로젝트와 관련이 없는 독립 프로젝트예요.
 
 ```text
