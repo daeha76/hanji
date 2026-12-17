@@ -70,7 +70,7 @@ echo "▶ OpenHWP $name ($num): ${targets[*]}"
 # 에디터 묶음·코어는 원래 저장소에서 빌드(캐시 재사용), 앱은 HEAD를 꺼낸 사본에서 빌드한다
 # (작업 중인 커밋 안 된 앱 코드가 배포본에 섞이지 않게)
 web/build.sh >/dev/null
-(cd core && PATH="$HOME/.cargo/bin:$PATH" cargo build --release -q)
+CARGO_QUIET=1 app/scripts/build-core.sh   # 코어 유니버설(arm64 + x86_64)
 rm -rf "$WORK"; mkdir -p "$WORK/src"
 git archive HEAD | tar -x -C "$WORK/src"
 ln -s "$ROOT/web/dist" "$WORK/src/web/dist"

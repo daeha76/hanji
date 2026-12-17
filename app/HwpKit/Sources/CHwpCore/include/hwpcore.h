@@ -24,6 +24,8 @@ int64_t hwp_page_count(const HwpDoc *doc);
 char *hwp_render_page_svg(const HwpDoc *doc, uint32_t page);
 uint8_t *hwp_save_verified(const HwpDoc *doc, int32_t format, size_t *out_len, int32_t *out_err);
 int32_t hwp_check_bytes(const uint8_t *data, size_t len, int32_t format);
+/* 본문 텍스트(UTF-8, NUL 없음). max_bytes 0 = 제한 없음. hwp_bytes_free 로 해제. Spotlight 색인용 */
+uint8_t *hwp_extract_text(const uint8_t *data, size_t len, size_t max_bytes, size_t *out_len);
 void hwp_string_free(char *s);
 void hwp_bytes_free(uint8_t *p, size_t len);
 

@@ -159,6 +159,39 @@ pub unsafe extern "C" fn hwp_check_bytes(data: *const u8, len: usize, format: i3
     }
 }
 
+/// 문서 바이트에서 본문 텍스트(UTF-8, NUL 없음)를 뽑는다. Spotlight 색인용.
+/// `max_bytes`(0이면 제한 없음)를 넘으면 글자 경계에서 자른다. 실패하거나 글자가 없으면 NULL.
+/// hwp_bytes_free(ptr, *out_len)으로 해제.
+///
+/// # Safety
+/// `data`는 `len` 바이트 이상 읽을 수 있는 포인터이거나 NULL, `out_len`은 쓸 수 있는 포인터.
+#[no_mangle]
+pub unsafe extern "C" fn hwp_extract_text(data: *const u8, len: usize, max_bytes: usize, out_len: *mut usize) -> *mut u8 {
+    if out_len.is_null() {
+        return ptr::null_mut();
+    }
+    *out_len = 0;
+    if data.is_null() || len == 0 {
+        return ptr::null_mut();
+    }
+    let bytes = std::slice::from_raw_parts(data, len);
+    let text = guard(None, || HwpDoc::open(bytes).ok().map(|doc| doc.full_text()));
+    let Some(mut text) = text else { return ptr::null_mut() };
+    if max_bytes > 0 && text.len() > max_bytes {
+        let mut cut = max_bytes;
+        while !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        text.truncate(cut);
+    }
+    if text.trim().is_empty() {
+        return ptr::null_mut();
+    }
+    let boxed = text.into_bytes().into_boxed_slice();
+    *out_len = boxed.len();
+    Box::into_raw(boxed) as *mut u8
+}
+
 /// # Safety
 /// hwp_render_page_svg가 돌려준 포인터이거나 NULL.
 #[no_mangle]
@@ -169,7 +202,7 @@ pub unsafe extern "C" fn hwp_string_free(s: *mut c_char) {
 }
 
 /// # Safety
-/// hwp_save_verified가 돌려준 포인터와 그때의 길이이거나 NULL.
+/// hwp_save_verified·hwp_extract_text가 돌려준 포인터와 그때의 길이이거나 NULL.
 #[no_mangle]
 pub unsafe extern "C" fn hwp_bytes_free(p: *mut u8, len: usize) {
     if !p.is_null() {
