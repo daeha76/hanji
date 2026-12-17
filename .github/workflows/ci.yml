@@ -87,3 +87,9 @@ jobs:
           xcodebuild -project OpenHWP.xcodeproj -scheme OpenHWP -configuration Debug \
             -destination 'platform=macOS,arch=arm64' ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
             CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" build
+      - name: Build DMG app with Sparkle (unsigned)
+        working-directory: app
+        run: |
+          xcodebuild -project OpenHWP.xcodeproj -scheme HanjiDirect -configuration Debug \
+            -destination 'platform=macOS,arch=arm64' \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" build

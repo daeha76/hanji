@@ -62,6 +62,10 @@ tool/release.sh dmg          # DMG만
 
 - **앱스토어**: App Store Connect에 업로드까지만 한다. TestFlight 배포·심사 제출·출시는 App Store Connect에서 대하 확인 후 직접.
 - **DMG**: Developer ID 서명 → 공증 → 스테이플 → Drive 보관 → GitHub Releases 초안. 공개(Publish)는 대하 확인 후 직접.
+- **DMG 자동 업데이트(Sparkle)**: DMG판은 `HanjiDirect` 타깃(앱스토어판 `OpenHWP` + Sparkle)으로 만든다. 앱스토어판에는 Sparkle이 들어가지 않는다.
+  - 릴리스 초안에 DMG와 `appcast.xml`(Sparkle 비밀 키로 서명)을 같이 올린다. 앱은 `releases/latest/download/appcast.xml`을 하루 한 번 확인하므로, **초안을 Publish하는 순간** 설치된 DMG판에 업데이트 알림이 간다. 그래서 초안은 prerelease로 만들지 않는다(prerelease는 latest가 안 된다).
+  - 비밀 키는 대하 맥 키체인에만 있다(`generate_keys --account hanji`). 공개 키는 `app/project.yml`의 `SPARKLE_PUBLIC_KEY`. 키를 잃으면 이미 설치된 앱은 새 업데이트를 믿지 못하니 키체인 백업을 지킨다.
+  - 처음 서명할 때 키체인 접근 창이 뜨면 "항상 허용"을 누른다.
 - 두 배포본은 같은 샌드박스 앱이다. 원본 백업(.orig)은 앱 전용 폴더에 둔다(`app/OpenHWP/OrigBackup.swift`).
 - 빌드는 HEAD를 꺼낸 깨끗한 사본(`build/release/src`)에서 한다. 커밋 안 된 앱 코드는 배포본에 들어가지 않는다.
 - 인증 정보는 저장소 밖에만: `~/.appstoreconnect/openhwp.env`(`ASC_KEY_ID`, `ASC_ISSUER_ID`)와 `~/.appstoreconnect/AuthKey_<ID>.p8`. **절대 커밋하지 않는다.**
