@@ -111,7 +111,7 @@ if want dmg; then
   sig=$(codesign -dvv "$APP_PATH" 2>&1)   # 서명자(Authority)는 -dvv부터 나온다
   [[ "$sig" == *"Authority=Developer ID Application"* ]] || { echo "✗ Developer ID 서명이 아니에요" >&2; exit 1; }
 
-  notarize() { xcrun notarytool submit "$1" "${notary_auth[@]}" --wait --timeout 30m; }
+  notarize() { xcrun notarytool submit "$1" "${notary_auth[@]}" --wait --timeout 8h; }   # 새 팀의 첫 공증은 몇 시간 걸리기도 한다
   # 앱을 먼저 공증·스테이플해 두면 DMG 밖으로 꺼낸 뒤 인터넷 없이 처음 열어도 통과한다
   ditto -c -k --keepParent "$APP_PATH" "$WORK/Hanji.zip"
   notarize "$WORK/Hanji.zip"
