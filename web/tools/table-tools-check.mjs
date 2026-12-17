@@ -270,4 +270,20 @@ await test('표 지우개', '맞닿은 짝이 다르면 선만 투명하게', as
   return { ok: merged === '2x2/3' && (await t('dims', T)) === '2x2/3' && bt === 0, detail: `${merged} bottom=${bt}` };
 });
 
+// ── 쉬운 계산식·메뉴 ──
+await test('쉬운 계산식', '메뉴 가로 합계·세로 평균, 되돌리기', async () => {
+  const T = await fresh(3, 4);
+  for (const [i, v] of [[0, '10'], [1, '20'], [2, '30'], [4, '2'], [8, '4']]) await t('put', T, i, v);
+  await t('go', T, 3); await t('run', 'table:easy-sum-row'); await wait(300);
+  const sum = await t('text', T, 3);
+  await t('go', T, await t('idx', T, 2, 1)); await t('run', 'table:easy-avg-col'); await wait(300);
+  const avg = await t('text', T, await t('idx', T, 2, 1));
+  await undo(); await undo();
+  return { ok: sum === '60' && avg === '20' && (await t('text', T, 3)) === '', detail: `${sum} ${avg}` };
+});
+await test('표 메뉴', '표 나누기·붙이기·쉬운 계산식이 표 메뉴에 있음', async () => {
+  const ids = await page.evaluate(() => ['table:split', 'table:attach', 'table:formula', 'table:easy-sum-row', 'table:easy-product-col'].filter((id) => document.querySelector(`.md-item[data-cmd="${id}"]`)));
+  return { ok: ids.length === 5, detail: ids.join(',') };
+});
+
 await finish();

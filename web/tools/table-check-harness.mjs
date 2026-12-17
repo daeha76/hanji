@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 // 표 점검 공용 도구 — 헤드리스 Chrome 으로 개발 서버(7711)를 열고, 표 만들기·셀 이동·격자 검사·
 // 다시 열기 같은 도우미와 test() 집계를 내준다. table-full-check / table-props-check 가 함께 쓴다.
 import { createRequire } from 'node:module';
@@ -6,8 +7,11 @@ import path from 'node:path';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(path.join(here, '../.vendor/rhwp-0.9.2/rhwp-studio/package.json'));
 const puppeteer = require('puppeteer-core');
-const CHROME = process.env.CHROME
-  ?? `${process.env.HOME}/Library/Caches/ms-playwright/chromium-1228/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`;
+// 점검용 브라우저: CHROME 환경 변수 → 플레이라이트 캐시 → 설치된 Chrome 순(헤드리스·임시 프로필이라 화면·평소 프로필은 건드리지 않는다)
+const CHROME = process.env.CHROME ?? [
+  `${process.env.HOME}/Library/Caches/ms-playwright/chromium-1228/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`,
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+].find((p) => existsSync(p));
 export const browser = await puppeteer.launch({ headless: true, executablePath: CHROME, args: ['--disable-frame-rate-limit'] });
 export const page = await browser.newPage();
 await page.setViewport({ width: 1200, height: 900 });

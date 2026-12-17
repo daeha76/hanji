@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 // 한컴 키 실제 입력 점검 — 데스크톱 호스트(window.rhwpDesktopHost)를 흉내 낸 브라우저에서
 // 빈 새 문서에 글을 쳐 넣고 한컴 키를 눌러 문서 결과를 확인한다. 묶음마다 아래에 점검을 덧붙인다.
 //
@@ -15,8 +16,10 @@ import path from 'node:path';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(path.join(here, '../.vendor/rhwp-0.9.2/rhwp-studio/package.json'));
 const puppeteer = require('puppeteer-core');
-const CHROME = process.env.CHROME
-  ?? `${process.env.HOME}/Library/Caches/ms-playwright/chromium-1228/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`;
+const CHROME = process.env.CHROME ?? [
+  `${process.env.HOME}/Library/Caches/ms-playwright/chromium-1228/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`,
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+].find((p) => existsSync(p));
 const browser = await puppeteer.launch({ headless: true, executablePath: CHROME, args: ['--disable-frame-rate-limit'] });
 const page = await browser.newPage();
 await page.setViewport({ width: 1200, height: 900 });

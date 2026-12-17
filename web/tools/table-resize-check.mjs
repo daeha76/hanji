@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 // 표 셀 하나 크기 조절(⌥+←/→) 무작위 점검 — 나눈 셀·합친 셀 표에서 여러 번 이어 조절해도
 // "고른 셀의 경계와 그 선을 함께 쓰는 셀만 움직이고 나머지는 그대로"인지, 엔진 격자가 줄마다 맞는지,
 // 키가 무반응으로 멈추지 않는지, ⌘Z 한 번이 이어 누른 조절 전체를 되돌리는지 본다.
@@ -11,8 +12,10 @@ import path from 'node:path';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(path.join(here, '../.vendor/rhwp-0.9.2/rhwp-studio/package.json'));
 const puppeteer = require('puppeteer-core');
-const CHROME = process.env.CHROME
-  ?? `${process.env.HOME}/Library/Caches/ms-playwright/chromium-1228/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`;
+const CHROME = process.env.CHROME ?? [
+  `${process.env.HOME}/Library/Caches/ms-playwright/chromium-1228/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`,
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+].find((p) => existsSync(p));
 const browser = await puppeteer.launch({ headless: true, executablePath: CHROME, args: ['--disable-frame-rate-limit'] });
 const page = await browser.newPage();
 await page.setViewport({ width: 1200, height: 900 });

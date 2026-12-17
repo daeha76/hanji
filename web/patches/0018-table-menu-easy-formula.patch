@@ -1,0 +1,69 @@
+diff --git a/rhwp-studio/index.html b/rhwp-studio/index.html
+index b2c51a1bb..377f321ab 100644
+--- a/rhwp-studio/index.html
++++ b/rhwp-studio/index.html
+@@ -411,12 +411,22 @@
+           <div class="md-item" data-cmd="table:draw"><span class="md-icon"></span><span class="md-label">표 그리기</span></div>
+           <div class="md-item" data-cmd="table:eraser"><span class="md-icon"></span><span class="md-label">표 지우개</span></div>
+           <div class="md-sep"></div>
++          <div class="md-item disabled" data-cmd="table:split"><span class="md-icon"></span><span class="md-label">표 나누기</span></div>
++          <div class="md-item disabled" data-cmd="table:attach"><span class="md-icon"></span><span class="md-label">표 붙이기</span></div>
+           <div class="md-item disabled" data-cmd="table:autofill"><span class="md-icon"></span><span class="md-label">표 자동 채우기</span><span class="md-shortcut">A</span></div>
+           <div class="md-item disabled" data-cmd="table:sort"><span class="md-icon"></span><span class="md-label">정렬</span></div>
+           <div class="md-item disabled" data-cmd="edit:paste-cells"><span class="md-icon"></span><span class="md-label">셀 붙이기</span></div>
+           <div class="md-item disabled" data-cmd="table:text-to-table"><span class="md-icon"></span><span class="md-label">문자열을 표로</span></div>
+           <div class="md-item disabled" data-cmd="table:table-to-text"><span class="md-icon"></span><span class="md-label">표를 문자열로</span></div>
+           <div class="md-sep"></div>
++          <div class="md-item disabled" data-cmd="table:formula"><span class="md-icon"></span><span class="md-label">계산식...</span></div>
++          <div class="md-item disabled" data-cmd="table:easy-sum-row"><span class="md-icon"></span><span class="md-label">가로 합계</span><span class="md-shortcut">Ctrl+Shift+H</span></div>
++          <div class="md-item disabled" data-cmd="table:easy-sum-col"><span class="md-icon"></span><span class="md-label">세로 합계</span><span class="md-shortcut">Ctrl+Shift+V</span></div>
++          <div class="md-item disabled" data-cmd="table:easy-avg-row"><span class="md-icon"></span><span class="md-label">가로 평균</span><span class="md-shortcut">Ctrl+Shift+J</span></div>
++          <div class="md-item disabled" data-cmd="table:easy-avg-col"><span class="md-icon"></span><span class="md-label">세로 평균</span><span class="md-shortcut">Ctrl+Shift+B</span></div>
++          <div class="md-item disabled" data-cmd="table:easy-product-row"><span class="md-icon"></span><span class="md-label">가로 곱</span><span class="md-shortcut">Ctrl+Shift+K</span></div>
++          <div class="md-item disabled" data-cmd="table:easy-product-col"><span class="md-icon"></span><span class="md-label">세로 곱</span><span class="md-shortcut">Ctrl+Shift+N</span></div>
++          <div class="md-sep"></div>
+           <div class="md-item disabled" data-cmd="table:block-formula"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.blockFormula.label">블록 계산식</span></div>
+           <div class="md-item disabled" data-cmd="table:block-sum"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.blockSum.label">블록 합계</span><span class="md-shortcut">Ctrl+Shift+S</span></div>
+           <div class="md-item disabled" data-cmd="table:block-avg"><span class="md-icon"></span><span class="md-label" data-i18n="command.table.blockAvg.label">블록 평균</span><span class="md-shortcut">Ctrl+Shift+A</span></div>
+diff --git a/rhwp-studio/src/command/commands/table-tools.ts b/rhwp-studio/src/command/commands/table-tools.ts
+index 0cc02253c..7995e3a0b 100644
+--- a/rhwp-studio/src/command/commands/table-tools.ts
++++ b/rhwp-studio/src/command/commands/table-tools.ts
+@@ -14,6 +14,7 @@ import type { SortFormat, SortKey } from '@/engine/table-sort';
+ import type { SplitMode, JoinMode } from '@/engine/table-text-convert';
+ import { openTableMadang } from '@/ui/table-madang-dialog';
+ import { toggleTableDraw } from '@/ui/table-draw-mode';
++import { runHancomTableAction } from '@/engine/hancom-table-actions';
+ 
+ const tell = (message: string) => showToast({ message });
+ const inTableAny = (ctx: EditorContext) => ctx.inTable || ctx.inCellSelectionMode || ctx.inTableObjectSelection;
+@@ -121,6 +122,18 @@ async function tableToTextDialog(services: CommandServices): Promise<void> {
+   if (!convertTableToText(ih, v.mode as JoinMode, String(v.custom))) tell('표 전체 셀 블록 상태에서는 바꿀 수 없어요. 블록을 풀고 다시 해 주세요.');
+ }
+ 
++/** 한컴 [쉬운 계산식]: 커서 셀에 왼쪽(위쪽) 셀들의 합·평균·곱 계산식을 넣는다. 키(Ctrl+Shift+글자)와 같은 동작 */
++function easyFormula(id: string, label: string, func: 'SUM' | 'AVERAGE' | 'PRODUCT', dir: 'LEFT' | 'ABOVE', shortcutLabel: string): CommandDef {
++  return {
++    id, label, shortcutLabel,
++    canExecute: (ctx) => ctx.inTable && !ctx.inCellSelectionMode,
++    execute(services) {
++      const ih = services.getInputHandler();
++      if (ih) runHancomTableAction.call(ih, { kind: 'formula', func, dir });
++    },
++  };
++}
++
+ export const tableToolCommands: CommandDef[] = [
+   {
+     id: 'table:autofill',
+@@ -159,4 +172,10 @@ export const tableToolCommands: CommandDef[] = [
+   },
+   { id: 'table:draw', label: '표 그리기', canExecute: () => true, execute(s) { const ih = s.getInputHandler(); if (ih) toggleTableDraw(ih, 'draw'); } },
+   { id: 'table:eraser', label: '표 지우개', canExecute: () => true, execute(s) { const ih = s.getInputHandler(); if (ih) toggleTableDraw(ih, 'erase'); } },
++  easyFormula('table:easy-sum-row', '가로 합계', 'SUM', 'LEFT', 'Ctrl+Shift+H'),
++  easyFormula('table:easy-sum-col', '세로 합계', 'SUM', 'ABOVE', 'Ctrl+Shift+V'),
++  easyFormula('table:easy-avg-row', '가로 평균', 'AVERAGE', 'LEFT', 'Ctrl+Shift+J'),
++  easyFormula('table:easy-avg-col', '세로 평균', 'AVERAGE', 'ABOVE', 'Ctrl+Shift+B'),
++  easyFormula('table:easy-product-row', '가로 곱', 'PRODUCT', 'LEFT', 'Ctrl+Shift+K'),
++  easyFormula('table:easy-product-col', '세로 곱', 'PRODUCT', 'ABOVE', 'Ctrl+Shift+N'),
+ ];
