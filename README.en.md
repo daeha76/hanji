@@ -28,7 +28,8 @@ with a focus on keeping the **familiar Hancom keyboard shortcuts**.
 
 ## Install
 
-A signed and notarized dmg and a Homebrew cask are coming. For now, [build from source](#build-from-source).
+Download the signed and notarized `Hanji-<version>.dmg` from [Releases](https://github.com/daeha76/hanji/releases/latest), open it and drag Hanji to Applications (macOS 14+).
+The Mac App Store version is in review and a Homebrew cask is coming. You can also [build from source](#build-from-source).
 
 ## How it is built
 
@@ -41,7 +42,7 @@ See [NOTICE.md](NOTICE.md) for details. Many thanks to the rhwp contributors.
 | Stage | Scope | Status |
 |---|---|---|
 | 1 | Reliable HWP/HWPX editing on macOS (no hangs, Hancom shortcuts) | In progress (beta) |
-| 2 | Signed/notarized dmg, Homebrew, auto-update | Planned |
+| 2 | Signed/notarized dmg (done), Mac App Store (in review), Homebrew, auto-update | In progress |
 | 3 | **Document generation API** so other programs can create HWP documents easily (library, CLI) | Planned |
 | 4 | Windows version | Planned |
 | Long term | Spreadsheets and presentations | Idea |
