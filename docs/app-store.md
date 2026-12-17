@@ -77,4 +77,12 @@ The editor UI is bundled HTML/JavaScript shown in a WKWebView and loaded only fr
 ## 스크린샷
 
 맥 스크린샷은 16:10 (2880×1800 권장, 1280×800 이상) 1~10장. `docs/app-store/screenshots/`에 둔다.
-`app/tools/store-shot.sh <개발용 Hanji.app> <문서> <결과.png>`로 만든다(창을 띄우지 않고 편집 화면만 찍음).
+`app/tools/store-shot.sh <개발용 Hanji.app> <문서> <결과.png> [dark]`로 만든다(창을 띄우지 않고 편집 화면만 찍음).
+예시 문서는 `node app/tools/store-docs.mjs <pkg 경로> <결과.hwp> report|letter`로 만든다(개인 문서를 쓰지 않는다).
+
+| 파일 | 장면 |
+|---|---|
+| 01-table.png | 표 편집 (성적표) |
+| 02-report.png | 업무 보고서 (제목·굵게·색·표) |
+| 03-letter.png | 가정통신문 (가운데 정렬·강조) |
+| 04-dark.png | 어두운 화면 |
