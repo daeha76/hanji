@@ -107,8 +107,9 @@ if want dmg; then
     -exportOptionsPlist "$(export_plist developer-id)" "${auth[@]}" -quiet
   APP_PATH="$WORK/export/Hanji.app"
   codesign --verify --deep --strict "$APP_PATH"
-  codesign -dv "$APP_PATH" 2>&1 | grep -q "Authority=Developer ID Application" \
-    || { echo "✗ Developer ID 서명이 아니에요" >&2; exit 1; }
+  # grep -q가 먼저 끝나면 pipefail에 걸리므로 출력을 받아 두고 검사한다
+  sig=$(codesign -dv "$APP_PATH" 2>&1)
+  [[ "$sig" == *"Authority=Developer ID Application"* ]] || { echo "✗ Developer ID 서명이 아니에요" >&2; exit 1; }
 
   notarize() { xcrun notarytool submit "$1" "${notary_auth[@]}" --wait --timeout 30m; }
   # 앱을 먼저 공증·스테이플해 두면 DMG 밖으로 꺼낸 뒤 인터넷 없이 처음 열어도 통과한다
