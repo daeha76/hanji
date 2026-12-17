@@ -96,7 +96,11 @@ enum SelfTest {
     private static func pdfTest(_ controller: EditorWindowController, data: Data, name: String,
                                 log: (String) -> Void) async throws {
         let t = Date()
-        let input = try PrintPages(try await controller.bridge.request("print.pages"))
+        // OPENHWP_PDFTEST_MEMOS=1 이면 메모를 함께 인쇄하는 경로(쪽 옆 메모·끝 목록)로 만든다
+        let withMemos = ProcessInfo.processInfo.environment["OPENHWP_PDFTEST_MEMOS"] == "1"
+        let params: [String: Any] = withMemos ? ["memos": ["include": true, "list": true]] : [:]
+        let input = try PrintPages(try await controller.bridge.request("print.pages", params))
+        log("PDF: 메모 \(input.memoCount)개, 메모 함께 인쇄 \(withMemos ? "켬" : "끔")")
         log(String(format: "PDF: 쪽 %d개·글꼴 %d개 받음 (+%.2fs)", input.pages.count, input.fontFaces.count, Date().timeIntervalSince(t)))
         let pdf = try await PagePDFRenderer().render(input)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
@@ -112,7 +116,10 @@ enum SelfTest {
         if let bytes = try? Data(contentsOf: url), bytes.count < 8_000_000 {
             print("[pdfcheck-data] " + bytes.base64EncodedString()); fflush(stdout)
         }
-        guard pdf.pageCount == expected else { throw PagePDFError.pageCountMismatch(expected, pdf.pageCount) }
+        // 메모를 함께 넣으면 끝에 메모 목록 쪽이 붙으므로 문서 쪽 수보다 많을 수 있다
+        guard withMemos ? pdf.pageCount >= expected : pdf.pageCount == expected else {
+            throw PagePDFError.pageCountMismatch(expected, pdf.pageCount)
+        }
     }
 
     /// 실제 AppKit 경로(NSApp.sendEvent)로 ⌃N → T 를 보내 표 만들기 창이 뜨는지 본다.

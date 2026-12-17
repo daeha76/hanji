@@ -8,6 +8,7 @@
 // OpenHWP에서 바꾼 점
 //  - 글꼴: 에디터 화면이 지금 쓰는 앱 내장 웹폰트를 그대로 선언해 화면과 같은 글꼴로 그린다(rhwp-studio:// 에서 읽음).
 //  - 쪽 크기: 쪽 정보의 px(96dpi)을 pt로 바꿔(×0.75) PDF 쪽이 실제 용지 크기(A4 = 595×842pt)가 되게 한다.
+//  - 굵은 글씨: WebKit이 두 번 쓴 글자를 PDFBoldTextMerge로 한 번으로 합쳐 복사·검색이 겹치지 않게 한다.
 import AppKit
 import PDFKit
 import WebKit
@@ -20,6 +21,8 @@ struct PrintPages {
     let fileName: String
     let pages: [Page]
     let fontFaces: [FontFace]
+    /// 문서의 메모 수(답글 포함). 0이면 메모를 함께 인쇄할지 묻지 않는다.
+    let memoCount: Int
 
     /// 브리지 응답을 검증해 만든다. 빈 쪽·크기 이상은 받지 않는다.
     init(_ value: [String: Any]) throws {
@@ -32,6 +35,7 @@ struct PrintPages {
             return Page(svg: svg, width: w, height: h)
         }
         fileName = value["fileName"] as? String ?? "문서"
+        memoCount = max(0, (value["memoCount"] as? NSNumber)?.intValue ?? 0)
         fontFaces = (value["fontFaces"] as? [[String: Any]] ?? []).compactMap { raw in
             guard let family = raw["family"] as? String, let file = raw["file"] as? String,
                   PagePDFHTML.isBundledFontPath(file) else { return nil }
@@ -112,7 +116,10 @@ final class PagePDFRenderer: NSObject, WKNavigationDelegate {
         _ = try await webView.callAsyncJavaScript(PagePDFHTML.waitForFonts, arguments: [:], in: nil, contentWorld: .defaultClient)
         let config = WKPDFConfiguration()
         config.rect = NSRect(origin: .zero, size: size)
-        let data = try await webView.pdf(configuration: config)
+        let raw = try await webView.pdf(configuration: config)
+        // 굵은 글씨를 두 번 쓴 짝을 한 번으로 합친다(복사하면 글자가 겹쳐 나오던 문제). 읽지 못하면 원래 PDF를 쓴다.
+        let merged = PDFBoldTextMerge.apply(to: raw)
+        let data = PDFDocument(data: merged)?.pageCount == 1 ? merged : raw
         guard let single = PDFDocument(data: data), single.pageCount == 1, let pdfPage = single.page(at: 0) else {
             throw PagePDFError.encodingFailed(number)
         }
