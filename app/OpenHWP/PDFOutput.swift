@@ -17,16 +17,25 @@ enum PDFOutput {
 
     static func exportPDF(bridge: StudioBridge, window: NSWindow?, owner: AnyObject) async {
         await run(owner: owner, window: window) {
-            let input = try await fetchPages(bridge)
-            guard let url = await chooseDestination(suggestedName: input.fileName, window: window) else { return }
+            var input = try await fetchPages(bridge)
+            guard let choice = await chooseDestination(suggestedName: input.fileName, memoCount: input.memoCount,
+                                                       window: window) else { return }
+            if choice.includeMemos { input = try await fetchPages(bridge, includeMemos: true) }
             let pdf = try await PagePDFRenderer().render(input)
-            try write(pdf, to: url)
+            try write(pdf, to: choice.url)
         }
     }
 
     static func print(bridge: StudioBridge, window: NSWindow?, owner: AnyObject) async {
         await run(owner: owner, window: window) {
-            let input = try await fetchPages(bridge)
+            var input = try await fetchPages(bridge)
+            if input.memoCount > 0 {
+                switch await askPrintMemos(count: input.memoCount, window: window) {
+                case .cancel: return
+                case .bodyOnly: break
+                case .withMemos: input = try await fetchPages(bridge, includeMemos: true)
+                }
+            }
             let pdf = try await PagePDFRenderer().render(input)
             guard let operation = printOperation(for: pdf, title: baseName(input.fileName)) else {
                 throw OutputError.printUnavailable
@@ -46,8 +55,35 @@ enum PDFOutput {
         do { try await job() } catch { present(error, window: window) }
     }
 
-    private static func fetchPages(_ bridge: StudioBridge) async throws -> PrintPages {
-        try PrintPages(try await bridge.request("print.pages"))
+    /// includeMemos면 메모를 쪽 옆에 붙이고 끝에 메모 목록을 더한 쪽을 받는다(에디터의 브라우저 인쇄 "메모 인쇄"와 같다).
+    private static func fetchPages(_ bridge: StudioBridge, includeMemos: Bool = false) async throws -> PrintPages {
+        let params: [String: Any] = includeMemos ? ["memos": ["include": true, "list": true]] : [:]
+        return try PrintPages(try await bridge.request("print.pages", params))
+    }
+
+    enum MemoChoice { case withMemos, bodyOnly, cancel }
+
+    /// 메모가 있는 문서를 인쇄할 때 메모도 함께 인쇄할지 묻는다(기본: 함께).
+    private static func askPrintMemos(count: Int, window: NSWindow?) async -> MemoChoice {
+        let alert = NSAlert()
+        alert.messageText = "메모도 함께 인쇄할까요?"
+        alert.informativeText = "이 문서에 메모가 \(count)개 있어요. 함께 인쇄하면 쪽 옆에 메모를 붙이고, 끝에 메모 목록을 더해요."
+        alert.addButton(withTitle: "메모와 함께 인쇄")
+        alert.addButton(withTitle: "본문만 인쇄")
+        alert.addButton(withTitle: "취소")
+        let response: NSApplication.ModalResponse
+        if let window {
+            response = await withCheckedContinuation { continuation in
+                alert.beginSheetModal(for: window) { continuation.resume(returning: $0) }
+            }
+        } else {
+            response = alert.runModal()
+        }
+        switch response {
+        case .alertFirstButtonReturn: return .withMemos
+        case .alertSecondButtonReturn: return .bodyOnly
+        default: return .cancel
+        }
     }
 
     private static func present(_ error: Error, window: NSWindow?) {
@@ -66,19 +102,36 @@ enum PDFOutput {
         return base.isEmpty ? "문서" : base
     }
 
-    private static func chooseDestination(suggestedName: String, window: NSWindow?) async -> URL? {
+    /// 저장 위치를 고른다. 메모가 있으면 대화상자 아래에 "메모 함께 넣기"(기본 켬)를 단다.
+    private static func chooseDestination(suggestedName: String, memoCount: Int,
+                                          window: NSWindow?) async -> (url: URL, includeMemos: Bool)? {
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
         panel.title = "PDF로 내보내기"
         panel.message = "PDF를 저장할 위치를 고르세요."
         panel.nameFieldStringValue = baseName(suggestedName) + ".pdf"
         panel.allowedContentTypes = [.pdf]
-        guard let window else { return panel.runModal() == .OK ? panel.url : nil }
-        return await withCheckedContinuation { continuation in
-            panel.beginSheetModal(for: window) { response in
-                continuation.resume(returning: response == .OK ? panel.url : nil)
-            }
+        var memoBox: NSButton?
+        if memoCount > 0 {
+            let box = NSButton(checkboxWithTitle: "메모 \(memoCount)개 함께 넣기 (쪽 옆과 끝 목록)", target: nil, action: nil)
+            box.state = .on
+            box.sizeToFit()
+            let accessory = NSView(frame: NSRect(x: 0, y: 0, width: box.frame.width + 40, height: box.frame.height + 16))
+            box.setFrameOrigin(NSPoint(x: 20, y: 8))
+            accessory.addSubview(box)
+            panel.accessoryView = accessory
+            memoBox = box
         }
+        let response: NSApplication.ModalResponse
+        if let window {
+            response = await withCheckedContinuation { continuation in
+                panel.beginSheetModal(for: window) { continuation.resume(returning: $0) }
+            }
+        } else {
+            response = panel.runModal()
+        }
+        guard response == .OK, let url = panel.url else { return nil }
+        return (url, memoBox?.state == .on)
     }
 
     static func write(_ pdf: PDFDocument, to url: URL) throws {

@@ -1,0 +1,92 @@
+--- a/rhwp-studio/src/command/commands/file.ts
++++ b/rhwp-studio/src/command/commands/file.ts
+@@ -659,12 +659,16 @@
+ }
+ 
+ /**
+- * OpenHWP: 데스크톱 앱의 인쇄·PDF 내보내기용 쪽. 브라우저 인쇄와 같은 인쇄 프로필 SVG를 쓴다(메모 제외).
+- * 크기는 쪽 정보의 px(96dpi)이다.
++ * OpenHWP: 데스크톱 앱의 인쇄·PDF 내보내기용 쪽. 브라우저 인쇄와 같은 인쇄 프로필 SVG를 쓴다.
++ * memos.include 면 브라우저 인쇄의 "메모 인쇄"와 같이 쪽 옆에 메모를 붙이고(list 면 끝에 메모 목록도),
++ * 아니면 본문만. 크기는 쪽 정보의 px(96dpi)이다.
+  */
+-export function captureDesktopPrintPages(services: CommandServices): { svg: string; width: number; height: number }[] {
++export function captureDesktopPrintPages(
++  services: CommandServices, memos: PrintMemoOptions = { include: false, list: false },
++): { svg: string; width: number; height: number }[] {
+   flushDeferredPaginationBeforeExplicitOutput(services, 'print');
+-  return capturePrintSource(services, false).pages
++  const source = capturePrintSource(services, memos.include);
++  return composePrintMemos(source.pages, source.memos, memos)
+     .map(({ svg, info }) => ({ svg, width: info.width, height: info.height }));
+ }
+ 
+--- a/rhwp-studio/src/desktop/desktop-host.ts
++++ b/rhwp-studio/src/desktop/desktop-host.ts
+@@ -42,12 +42,16 @@
+   theme(theme: DesktopTheme): void;
+   lock(): () => void;
+   /** OpenHWP: 인쇄·PDF용 쪽 SVG와 쪽 크기(px, 96dpi), 화면이 쓰는 앱 내장 글꼴 목록 */
+-  printPages?(): DesktopPrintPages;
++  printPages?(memos?: { include: boolean; list: boolean }): DesktopPrintPages;
+ }
+ 
+ export interface DesktopPrintPage { svg: string; width: number; height: number }
+ export interface DesktopPrintFontFace { family: string; file: string; format: string; unicodeRange?: string }
+-export interface DesktopPrintPages { fileName: string; pages: DesktopPrintPage[]; fontFaces: DesktopPrintFontFace[] }
++export interface DesktopPrintPages {
++  fileName: string; pages: DesktopPrintPage[]; fontFaces: DesktopPrintFontFace[];
++  /** OpenHWP: 문서의 메모 수(답글 포함). 앱이 "메모도 인쇄할까요?"를 물을지 정한다. */
++  memoCount?: number;
++}
+ 
+ interface IncomingDocument {
+   bytes: Uint8Array;
+@@ -351,7 +355,10 @@
+       case 'print.pages': {
+         this.assertIdle();
+         if (!this.editor.printPages) throw new Error('이 편집기는 인쇄 쪽을 내보낼 수 없습니다.');
+-        return this.editor.printPages();
++        // OpenHWP: memos = { include, list } 이면 메모도 함께 인쇄한다(없으면 본문만)
++        const memos = isRecord(params.memos) ? params.memos : {};
++        const include = memos.include === true;
++        return this.editor.printPages({ include, list: include && memos.list === true });
+       }
+       case 'theme': {
+         const { theme } = params;
+--- a/rhwp-studio/src/main.ts
++++ b/rhwp-studio/src/main.ts
+@@ -2386,11 +2386,12 @@
+       documentState.markClean('host-discard');
+       await autosaveManager.discardCurrentDraft('host-discard');
+     },
+-    printPages() {
++    printPages(memos) {
+       if (wasm.pageCount === 0) throw new Error('인쇄할 쪽이 없습니다.');
+       return {
+         fileName: wasm.fileName,
+-        pages: captureDesktopPrintPages(commandServices),
++        pages: captureDesktopPrintPages(commandServices, memos),
++        memoCount: wasm.getMemos().length,
+         fontFaces: getRegisteredLocalFontFaces(),
+       };
+     },
+--- a/rhwp-studio/tests/desktop-host.test.ts
++++ b/rhwp-studio/tests/desktop-host.test.ts
+@@ -152,3 +152,16 @@
+   assert.equal((await app.send('release')).ok, true);
+   assert.equal((await app.send('print.pages')).ok, true);
+ });
++
++test('OpenHWP: print.pages passes the memo print choice to the editor', async () => {
++  const app = createHost();
++  const seen: unknown[] = [];
++  const editor = (app.host as unknown as { editor: DesktopEditor }).editor;
++  editor.printPages = (memos) => { seen.push(memos); return { fileName: 'a.hwp', pages: [], fontFaces: [], memoCount: 2 }; };
++  assert.equal((await app.send('print.pages')).ok, true);
++  assert.equal((await app.send('print.pages', { memos: { include: true, list: true } })).ok, true);
++  assert.equal((await app.send('print.pages', { memos: { include: false, list: true } })).ok, true);
++  assert.deepEqual(seen, [
++    { include: false, list: false }, { include: true, list: true }, { include: false, list: false },
++  ]);
++});
