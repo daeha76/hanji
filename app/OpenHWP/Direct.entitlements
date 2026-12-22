@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- 직접 배포판(DMG, HanjiDirect) 권한: OpenHWP.entitlements와 같고, Sparkle 자동 업데이트 설치 통로만 더한다.
+     OpenHWP.entitlements를 고치면 여기도 같이 고친다.
+     앱스토어·직접 배포(DMG) 모두 같은 샌드박스 앱. 문서는 사용자가 고른 파일(열기·저장 대화상자, Finder에서 열기)만
+     읽고 쓴다. 원본 백업(plan D3)은 원본 옆이 아니라 앱 전용 폴더에 둔다(OrigBackup.swift).
+     network.client: 샌드박스에서 WKWebView가 웹 프로세스를 띄우는 데 꼭 필요하다(없으면 편집 화면이 안 뜬다).
+     실제 접속은 하지 않는다: 편집 화면은 앱 안의 파일만 쓰고 문서를 밖으로 보내지 않는다. -->
+<dict>
+	<key>com.apple.security.app-sandbox</key><true/>
+	<key>com.apple.security.files.user-selected.read-write</key><true/>
+	<key>com.apple.security.network.client</key><true/>
+	<!-- 인쇄(파일 > 인쇄…): 샌드박스 앱이 프린터·인쇄 창을 쓰려면 필요하다 -->
+	<key>com.apple.security.print</key><true/>
+	<!-- Sparkle(샌드박스): 설치 도우미(-spks)와 상태 전달(-spki)에 접속한다. Info.plist SUEnableInstallerLauncherService 와 짝 -->
+	<key>com.apple.security.temporary-exception.mach-lookup.global-name</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER)-spks</string>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER)-spki</string>
+	</array>
+</dict>
+</plist>

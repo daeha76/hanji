@@ -2,7 +2,9 @@
 # OpenHWP 맥 앱 릴리스 빌드 (규칙: docs/release-rules.md, APP-RELEASE-INFO.md)
 # 번호 올리기 → 커밋·푸시로 번호 예약 → 깨끗한 HEAD로 아카이브 → 같은 번호로
 #   appstore: App Store Connect 업로드(TestFlight·심사용. 심사 제출은 사람이 확인 후 직접)
-#   dmg     : Developer ID 서명 → 공증 → DMG → Drive 보관 → GitHub Releases "초안"(공개는 사람이 직접)
+#   dmg     : HanjiDirect(Sparkle 자동 업데이트 포함) → Developer ID 서명 → 공증 → DMG → Drive 보관
+#             → GitHub Releases "초안"에 DMG와 appcast.xml(업데이트 알림) 첨부. 공개는 사람이 직접 Publish
+#             공개(Publish)하면 그 릴리스가 latest가 되어 설치된 DMG판들이 업데이트를 받는다
 #
 #   tool/release.sh                     # 둘 다, 사소한 수정: 빌드 번호만 +1
 #   tool/release.sh appstore            # 앱스토어만
@@ -23,6 +25,10 @@ TEAM=2C743C9Y8K
 YML=app/project.yml
 WORK="$ROOT/build/release"
 NOTARY_PROFILE=${NOTARY_PROFILE:-openhwp-notary}
+REPO=daeha76/hanji
+SPM="$ROOT/build/spm"                         # Swift 패키지 캐시 (Sparkle 도구 bin/ 도 여기)
+SPARKLE_BIN="$SPM/artifacts/sparkle/Sparkle/bin"
+SPARKLE_ACCOUNT=hanji                         # 업데이트 서명 비밀 키: 키체인(generate_keys --account hanji)
 
 targets=("$@"); (( ${#targets[@]} )) || targets=(appstore dmg)
 for t in "${targets[@]}"; do [[ $t =~ ^(appstore|dmg)$ ]] || { echo "모르는 종류: $t (appstore|dmg)" >&2; exit 1; }; done
@@ -52,6 +58,12 @@ fi
 if [[ -n "$(git status --porcelain -- web core)" ]]; then
   echo "✗ web/ 또는 core/에 커밋 안 된 변경이 있어요. 릴리스는 커밋된 코드로만 만들어요." >&2; exit 1
 fi
+if want dmg; then
+  xcodebuild -resolvePackageDependencies -project app/OpenHWP.xcodeproj -clonedSourcePackagesDirPath "$SPM" -quiet 2>/dev/null \
+    || { (cd app && xcodegen -q) && xcodebuild -resolvePackageDependencies -project app/OpenHWP.xcodeproj -clonedSourcePackagesDirPath "$SPM" -quiet; }
+  "$SPARKLE_BIN/generate_keys" --account "$SPARKLE_ACCOUNT" -p >/dev/null 2>&1 || {
+    echo "✗ Sparkle 업데이트 서명 키가 키체인에 없어요 (generate_keys --account $SPARKLE_ACCOUNT)" >&2; exit 1; }
+fi
 want dmg && release_dir "$APP" >/dev/null   # Drive 폴더가 없으면 빌드 전에 멈춤
 release_preflight
 
@@ -76,8 +88,13 @@ git archive HEAD | tar -x -C "$WORK/src"
 ln -s "$ROOT/web/dist" "$WORK/src/web/dist"
 ln -s "$ROOT/core/target" "$WORK/src/core/target"
 (cd "$WORK/src/app" && xcodegen -q)
-xcodebuild -project "$WORK/src/app/OpenHWP.xcodeproj" -scheme OpenHWP -configuration Release \
-  -archivePath "$WORK/OpenHWP.xcarchive" "${auth[@]}" archive -quiet
+# 앱스토어판(OpenHWP)과 직접 배포판(HanjiDirect, Sparkle 포함)은 따로 아카이브한다
+archive() { # <스킴> <아카이브 이름>
+  xcodebuild -project "$WORK/src/app/OpenHWP.xcodeproj" -scheme "$1" -configuration Release \
+    -clonedSourcePackagesDirPath "$SPM" -archivePath "$WORK/$2.xcarchive" "${auth[@]}" archive -quiet
+}
+want appstore && archive OpenHWP OpenHWP
+want dmg && archive HanjiDirect HanjiDirect
 
 export_plist() { # <method> [destination]
   cat > "$WORK/export-$1.plist" <<EOF
@@ -103,13 +120,14 @@ fi
 
 # ── 4) DMG: Developer ID → 공증 → 스테이플 ─────────────────────────────────
 if want dmg; then
-  xcodebuild -exportArchive -archivePath "$WORK/OpenHWP.xcarchive" -exportPath "$WORK/export" \
+  xcodebuild -exportArchive -archivePath "$WORK/HanjiDirect.xcarchive" -exportPath "$WORK/export" \
     -exportOptionsPlist "$(export_plist developer-id)" "${auth[@]}" -quiet
   APP_PATH="$WORK/export/Hanji.app"
   codesign --verify --deep --strict "$APP_PATH"
   # grep -q가 먼저 끝나면 pipefail에 걸리므로 출력을 받아 두고 검사한다
   sig=$(codesign -dvv "$APP_PATH" 2>&1)   # 서명자(Authority)는 -dvv부터 나온다
   [[ "$sig" == *"Authority=Developer ID Application"* ]] || { echo "✗ Developer ID 서명이 아니에요" >&2; exit 1; }
+  [[ -d "$APP_PATH/Contents/Frameworks/Sparkle.framework" ]] || { echo "✗ DMG판에 Sparkle이 없어요" >&2; exit 1; }
 
   notarize() { xcrun notarytool submit "$1" "${notary_auth[@]}" --wait --timeout 8h; }   # 새 팀의 첫 공증은 몇 시간 걸리기도 한다
   # 앱을 먼저 공증·스테이플해 두면 DMG 밖으로 꺼낸 뒤 인터넷 없이 처음 열어도 통과한다
@@ -127,11 +145,19 @@ if want dmg; then
   xcrun stapler staple "$DMG"
   spctl -a -t open --context context:primary-signature -v "$DMG"
 
+  # 업데이트 알림(appcast.xml): 이 DMG 하나를 가리키고, Sparkle 비밀 키로 서명한다
+  APPCAST="$WORK/appcast.xml"
+  tool/make-appcast.sh "$DMG" "$name" "$num" \
+    "https://github.com/$REPO/releases/download/${TAG//+/%2B}/$(basename "$DMG")" \
+    "https://github.com/$REPO/releases/tag/${TAG//+/%2B}" \
+    "$SPARKLE_BIN/sign_update" "$SPARKLE_ACCOUNT" > "$APPCAST"
+
   publish_release "$APP" "$APP" "$name" "$num" "$DMG"
   if [[ "${GH_RELEASE:-1}" == 1 ]]; then
-    gh release create "$TAG" "$DMG" --draft --prerelease --target "$(git rev-parse HEAD)" \
+    # prerelease로 만들지 않는다: 공개하면 latest가 되어야 설치된 앱이 appcast를 찾는다(releases/latest/download)
+    gh release create "$TAG" "$DMG" "$APPCAST" --draft --target "$(git rev-parse HEAD)" \
       --title "한지 $name (빌드 $num) 베타" --notes-file tool/release-notes.md
-    echo "  → GitHub Releases 초안: $TAG (공개는 GitHub에서 직접 Publish)"
+    echo "  → GitHub Releases 초안: $TAG (Publish하면 DMG판 사용자에게 업데이트 알림이 가요)"
   fi
 fi
 echo "✓ 완료: $name ($num)"

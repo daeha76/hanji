@@ -28,6 +28,10 @@ settings:
 packages:
   HwpKit:
     path: HwpKit
+  # 자동 업데이트(DMG판 전용). 앱스토어판(OpenHWP 타깃)에는 링크하지 않는다
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    from: "2.11.0"
 
 aggregateTargets:
   CoreLib:
@@ -38,8 +42,9 @@ aggregateTargets:
     settings:
       ENABLE_USER_SCRIPT_SANDBOXING: NO
 
-targets:
-  OpenHWP:
+# 앱 묶음 공통 정의. 앱스토어판(OpenHWP)과 직접 배포판(HanjiDirect, DMG)이 같이 쓴다
+targetTemplates:
+  HanjiApp:
     type: application
     platform: macOS
     sources:
@@ -77,6 +82,28 @@ targets:
         CODE_SIGN_ENTITLEMENTS: OpenHWP/OpenHWP.entitlements
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         GENERATE_INFOPLIST_FILE: NO
+
+targets:
+  # 앱스토어판: 자동 업데이트 없음 (업데이트는 App Store가 한다)
+  OpenHWP:
+    templates: [HanjiApp]
+
+  # 직접 배포판(DMG): 같은 앱에 Sparkle 자동 업데이트를 더한다. tool/release.sh dmg 가 이 타깃을 아카이브한다
+  HanjiDirect:
+    templates: [HanjiApp]
+    dependencies:
+      - package: Sparkle
+    settings:
+      base:
+        CODE_SIGN_ENTITLEMENTS: OpenHWP/Direct.entitlements
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DIRECT_DIST"
+        SPARKLE_FEED_URL: "https://github.com/daeha76/hanji/releases/latest/download/appcast.xml"
+        # 공개 키(비밀 아님). 비밀 키는 대하 님 맥 키체인(generate_keys --account hanji)에만 있다
+        SPARKLE_PUBLIC_KEY: "X2x6qs5XryGMmo9zxwBMlJi55T82druWjeNHO1MKBLI="
+    postBuildScripts:
+      - name: Sparkle 설정을 Info.plist에 넣기
+        script: '"$SRCROOT/scripts/sparkle-info.sh"'
+        basedOnDependencyAnalysis: false
 
   OpenHWPQuickLook:
     type: app-extension
