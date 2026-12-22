@@ -66,10 +66,11 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: core
-      - name: Rust core (release, universal arm64 + x86_64)
+      # CI는 arm64만 빌드한다(유니버설로 하면 60분 제한을 넘는다). 유니버설은 tool/release.sh가 만든다
+      - name: Rust core (release, arm64)
         run: |
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          CORE_ONLY=1 CARGO_LOCKED=1 app/scripts/build-core.sh
+          rustup target add aarch64-apple-darwin
+          CORE_TARGETS=aarch64-apple-darwin CORE_ONLY=1 CARGO_LOCKED=1 app/scripts/build-core.sh
       - name: HwpKit tests
         working-directory: app/HwpKit
         run: swift test
@@ -79,7 +80,10 @@ jobs:
         run: brew install xcodegen && cd app && xcodegen
       - name: Build app (unsigned)
         working-directory: app
+        env:
+          CORE_TARGETS: aarch64-apple-darwin
+          CORE_PREBUILT: "1"
         run: |
           xcodebuild -project OpenHWP.xcodeproj -scheme OpenHWP -configuration Debug \
-            -destination 'platform=macOS,arch=arm64' \
+            -destination 'platform=macOS,arch=arm64' ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
             CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" build

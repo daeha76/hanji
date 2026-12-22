@@ -8,9 +8,12 @@ export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"
 # 앱 최소 버전에 맞춰 C 의존성(blake3 등)도 컴파일한다(Xcode는 이 값을 넘겨 준다)
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-TARGETS=(aarch64-apple-darwin x86_64-apple-darwin)
+# CORE_TARGETS: 빌드할 대상(공백 구분). 기본은 둘 다(출시용 유니버설). CI는 시간을 줄이려 arm64만 만든다
+read -r -a TARGETS <<< "${CORE_TARGETS:-aarch64-apple-darwin x86_64-apple-darwin}"
+# CORE_PREBUILT=1: 앞 단계에서 이미 만든 코어를 그대로 쓴다(Xcode 스크립트 단계에서 cargo를 다시 돌리지 않게)
 
 for target in "${TARGETS[@]}"; do
+  [ -n "${CORE_PREBUILT:-}" ] && [ -f "$ROOT/core/target/universal/libhwpcore.a" ] && break
   (cd "$ROOT/core" && cargo build --release --target "$target" ${CARGO_QUIET:+-q} ${CARGO_LOCKED:+--locked})
 done
 OUT="$ROOT/core/target/universal"
@@ -21,12 +24,14 @@ for target in "${TARGETS[@]}"; do inputs+=("$ROOT/core/target/$target/release/li
 needs=0
 [ -f "$OUT/libhwpcore.a" ] || needs=1
 for input in "${inputs[@]}"; do [ "$input" -nt "$OUT/libhwpcore.a" ] && needs=1; done
+[ -n "${CORE_PREBUILT:-}" ] && [ -f "$OUT/libhwpcore.a" ] && needs=0
 if [ "$needs" = 1 ]; then
   lipo -create "${inputs[@]}" -output "$OUT/libhwpcore.a.tmp"
   mv "$OUT/libhwpcore.a.tmp" "$OUT/libhwpcore.a"
 fi
 archs="$(lipo -archs "$OUT/libhwpcore.a")"
-for arch in arm64 x86_64; do
+for target in "${TARGETS[@]}"; do
+  arch=${target%%-*}; [ "$arch" = aarch64 ] && arch=arm64
   case " $archs " in *" $arch "*) ;; *) echo "error: libhwpcore.a에 $arch 가 없어요 ($archs)" >&2; exit 1;; esac
 done
 
