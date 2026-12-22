@@ -1,0 +1,227 @@
+diff --git a/rhwp-studio/src/core/user-settings.ts b/rhwp-studio/src/core/user-settings.ts
+index ae3df61ad..abafe524c 100644
+--- a/rhwp-studio/src/core/user-settings.ts
++++ b/rhwp-studio/src/core/user-settings.ts
+@@ -26,6 +26,11 @@ export interface FontSet {
+   user: string;
+ }
+ 
++/** 문서에 기본 지원 글꼴이 아닌 글꼴이 있을 때의 처리: 바로 감지 / 창으로 묻기 / 대체 글꼴 */
++export type LocalFontPolicy = 'detect' | 'ask' | 'substitute';
++
++export const LOCAL_FONT_POLICIES: readonly LocalFontPolicy[] = ['detect', 'ask', 'substitute'];
++
+ /** 글꼴 환경 설정 */
+ export interface FontSettings {
+   /** 사용자 정의 대표 글꼴 세트 */
+@@ -34,6 +39,8 @@ export interface FontSettings {
+   showRecentFonts: boolean;
+   /** 최근 사용 글꼴 표시 개수 (1~5) */
+   recentFontCount: number;
++  /** 문서를 열 때 로컬 글꼴 감지 방식 */
++  localFontPolicy: LocalFontPolicy;
+ }
+ 
+ /** 앱 UI 테마 설정값 */
+@@ -166,6 +173,7 @@ function defaultSettings(): AppSettings {
+       fontSets: [],
+       showRecentFonts: true,
+       recentFontCount: 3,
++      localFontPolicy: 'detect',
+     },
+     theme: {
+       mode: 'system',
+@@ -204,6 +212,10 @@ export function shouldShowSkinOnboarding(theme: Pick<ThemeSettings, 'skinChosen'
+   return !theme.skinChosen;
+ }
+ 
++function normalizeLocalFontPolicy(value: unknown): LocalFontPolicy {
++  return LOCAL_FONT_POLICIES.includes(value as LocalFontPolicy) ? (value as LocalFontPolicy) : 'detect';
++}
++
+ function normalizeThemeMode(value: unknown): ThemeMode {
+   return value === 'light' || value === 'dark' || value === 'system' ? value : 'system';
+ }
+@@ -269,6 +281,7 @@ class UserSettingsService {
+         font: {
+           ...defaults.font,
+           ...(parsed.font ?? {}),
++          localFontPolicy: normalizeLocalFontPolicy(parsed.font?.localFontPolicy),
+         },
+         theme: normalizeThemeSettings(parsed.theme),
+         dialog: {
+diff --git a/rhwp-studio/src/i18n/locales/en.ts b/rhwp-studio/src/i18n/locales/en.ts
+index 32917e0e1..fb0f8dccb 100644
+--- a/rhwp-studio/src/i18n/locales/en.ts
++++ b/rhwp-studio/src/i18n/locales/en.ts
+@@ -1008,6 +1008,9 @@ const catalog = {
+   "dialog.options.localBtn.text": "Detect local fonts",
+   "dialog.options.localBtn.text.x827ff8": "Redetect local fonts",
+   "dialog.options.localDesc.text": "Detects fonts installed on this computer and adds them to the font list. (Chrome/Edge enumerate the list and then check for candidates missing from the document; Firefox checks only the candidates the document needs.)",
++  "dialog.options.localFontPolicy.ask": "Ask when opening a document",
++  "dialog.options.localFontPolicy.detect": "Detect automatically when opening a document (default)",
++  "dialog.options.localFontPolicy.substitute": "Do not detect; use substitute fonts",
+   "dialog.options.localStatus.noStored": "No saved detection result.",
+   "dialog.options.localStatus.noStoredFirefox": "No saved detection result. On Firefox only the fonts a document needs are checked when it opens.",
+   "dialog.options.localStatus.text": "This browser cannot enumerate all local fonts. Only the fonts a document needs are checked when it is opened.",
+diff --git a/rhwp-studio/src/i18n/locales/ko.ts b/rhwp-studio/src/i18n/locales/ko.ts
+index a3e7dadfa..b0bc4c121 100644
+--- a/rhwp-studio/src/i18n/locales/ko.ts
++++ b/rhwp-studio/src/i18n/locales/ko.ts
+@@ -1008,6 +1008,9 @@ const catalog = {
+   "dialog.options.localBtn.text": "로컬 글꼴 감지하기",
+   "dialog.options.localBtn.text.x827ff8": "로컬 글꼴 재감지",
+   "dialog.options.localDesc.text": "PC에 설치된 글꼴을 감지하여 글꼴 목록에 추가합니다. (Chrome/Edge는 목록 열거 후 문서에서 누락된 후보를 추가 확인, Firefox는 문서에 필요한 후보만 확인)",
++  "dialog.options.localFontPolicy.ask": "문서를 열 때 감지할지 묻기",
++  "dialog.options.localFontPolicy.detect": "문서를 열 때 묻지 않고 바로 감지 (기본)",
++  "dialog.options.localFontPolicy.substitute": "감지하지 않고 대체 글꼴로 보기",
+   "dialog.options.localStatus.noStored": "저장된 감지 결과가 없습니다.",
+   "dialog.options.localStatus.noStoredFirefox": "저장된 감지 결과가 없습니다. Firefox에서는 문서를 열 때 필요한 글꼴만 확인합니다.",
+   "dialog.options.localStatus.text": "이 브라우저는 전체 로컬 글꼴 목록 감지를 지원하지 않습니다. 문서를 열 때 필요한 글꼴만 확인합니다.",
+diff --git a/rhwp-studio/src/main.ts b/rhwp-studio/src/main.ts
+index 5b8de39bf..a090cd1d4 100644
+--- a/rhwp-studio/src/main.ts
++++ b/rhwp-studio/src/main.ts
+@@ -1654,13 +1654,18 @@ async function initializeDocument(
+ async function promptLocalFontsIfNeeded(displayName: string): Promise<void> {
+   try {
+     if (!getLocalFontState().loaded) await loadStoredLocalFonts();
+-    if (getLocalFontState().stored) return;
++    const policy = userSettings.getFontSettings().localFontPolicy;
++    if (policy === 'substitute') return;
++    // 묻는 방식은 한 번 감지했으면 다시 묻지 않는다. 자동 감지는 새 문서의 확인 안 한 글꼴도 이어서 확인한다.
++    if (policy === 'ask' && getLocalFontState().stored) return;
+     const candidates = wasm.getDocumentFontCandidates();
+     if (!candidates.length) return;
+     const report = analyzeDocumentFonts(candidates);
+     if (!report.shouldPromptLocalAccess) return;
+-    const choice = await showLocalFontsModalIfNeeded(report, extensionViewerSettings);
+-    if (choice !== 'detect') return;
++    if (policy === 'ask') {
++      const choice = await showLocalFontsModalIfNeeded(report, extensionViewerSettings);
++      if (choice !== 'detect') return;
++    }
+     // 호출한 문서 초기화가 이 결과로 공급·조판·뷰를 순서대로 준비한다.
+     await detectLocalFonts({ force: true, candidateFamilies: candidates });
+   } catch (error) {
+diff --git a/rhwp-studio/src/ui/options-dialog.ts b/rhwp-studio/src/ui/options-dialog.ts
+index 749a60bdb..516d97151 100644
+--- a/rhwp-studio/src/ui/options-dialog.ts
++++ b/rhwp-studio/src/ui/options-dialog.ts
+@@ -4,7 +4,7 @@
+  * 탭 구조: [글꼴] (향후 [편집], [보기] 등 탭 추가 가능)
+  */
+ import { ModalDialog } from './dialog';
+-import { userSettings } from '@/core/user-settings';
++import { LOCAL_FONT_POLICIES, userSettings, type LocalFontPolicy } from '@/core/user-settings';
+ import { FontSetDialog } from './font-set-dialog';
+ import { LocalFontListDialog } from './local-font-list-dialog';
+ import {
+@@ -30,6 +30,7 @@ export class OptionsDialog extends ModalDialog {
+   private idleDelayInput!: HTMLInputElement;
+   private pdfPrintGuidanceCheck!: HTMLInputElement;
+   private pdfImportEditableRadio!: HTMLInputElement;
++  private localFontPolicyRadios: HTMLInputElement[] = [];
+ 
+   constructor(private readonly eventBus?: EventBus, private readonly documentFontCandidates?: () => string[]) {
+     super(i18nText('dialog.options.title'), 480);
+@@ -166,6 +167,7 @@ export class OptionsDialog extends ModalDialog {
+     localDesc.className = 'opt-desc';
+     localDesc.textContent = i18nText('dialog.options.localDesc.text');
+     localSection.appendChild(localDesc);
++    this.appendLocalFontPolicyRows(localSection, fs.localFontPolicy);
+ 
+     const localRow = document.createElement('div');
+     localRow.className = 'dialog-row opt-row opt-local-actions';
+@@ -250,6 +252,26 @@ export class OptionsDialog extends ModalDialog {
+     return panel;
+   }
+ 
++  /** 문서를 열 때 로컬 글꼴을 어떻게 처리할지 고르는 줄. 다음에 여는 문서부터 적용된다. */
++  private appendLocalFontPolicyRows(section: HTMLElement, current: LocalFontPolicy): void {
++    this.localFontPolicyRadios = LOCAL_FONT_POLICIES.map((policy) => {
++      const row = document.createElement('div');
++      row.className = 'dialog-row opt-row';
++      const radio = document.createElement('input');
++      radio.type = 'radio';
++      radio.name = 'opt-local-font-policy';
++      radio.id = `opt-local-font-policy-${policy}`;
++      radio.value = policy;
++      radio.checked = policy === current;
++      const label = document.createElement('label');
++      label.htmlFor = radio.id;
++      label.textContent = i18nText(`dialog.options.localFontPolicy.${policy}`);
++      row.append(radio, label);
++      section.appendChild(row);
++      return radio;
++    });
++  }
++
+   private createFilePanel(): HTMLElement {
+     const panel = document.createElement('div');
+     const autosave = userSettings.getAutosaveSettings();
+@@ -395,6 +417,7 @@ export class OptionsDialog extends ModalDialog {
+     userSettings.updateFontSettings({
+       showRecentFonts: this.showRecentCheck.checked,
+       recentFontCount: count,
++      localFontPolicy: LOCAL_FONT_POLICIES.find((_, i) => this.localFontPolicyRadios[i].checked) ?? 'detect',
+     });
+     userSettings.updateAutosaveSettings({
+       recoveryEnabled: this.recoveryEnabledCheck.checked,
+diff --git a/rhwp-studio/tests/local-fonts-modal-copy.test.ts b/rhwp-studio/tests/local-fonts-modal-copy.test.ts
+index a812a76f7..8e934005a 100644
+--- a/rhwp-studio/tests/local-fonts-modal-copy.test.ts
++++ b/rhwp-studio/tests/local-fonts-modal-copy.test.ts
+@@ -27,10 +27,11 @@ test('외부 웹폰트 비활성 상태는 로컬 글꼴 감지 모달에 표시
+   assertShowsText(modal, '외부 CDN 폰트를 요청하지 않고');
+ });
+ 
+-test('저장된 감지 결과가 없을 때 문서 글꼴 감지 여부를 묻는다', () => {
++test('묻기 설정이고 저장된 감지 결과가 없을 때만 문서 글꼴 감지 여부를 묻는다', () => {
+   const main = source('src/main.ts');
+ 
+-  assert.match(main, /if \(getLocalFontState\(\)\.stored\) return/);
+-  assert.match(main, /await showLocalFontsModalIfNeeded\(report, extensionViewerSettings\)/);
++  assert.match(main, /if \(policy === 'ask' && getLocalFontState\(\)\.stored\) return/);
++  assert.match(main, /if \(policy === 'substitute'\) return/);
++  assert.match(main, /if \(policy === 'ask'\) \{\s+const choice = await showLocalFontsModalIfNeeded\(report, extensionViewerSettings\)/);
+   assert.match(main, /if \(choice !== 'detect'\) return/);
+ });
+diff --git a/rhwp-studio/tests/user-settings.test.ts b/rhwp-studio/tests/user-settings.test.ts
+index 5e5803363..085027725 100644
+--- a/rhwp-studio/tests/user-settings.test.ts
++++ b/rhwp-studio/tests/user-settings.test.ts
+@@ -529,3 +529,33 @@ test('skinChosen 도입 이전에 스킨을 고른 사용자는 첫 실행 안
+     (globalThis as { localStorage?: Storage }).localStorage = originalStorage;
+   }
+ });
++
++test('로컬 글꼴 감지 방식은 자동 감지가 기본이고 저장·복원되며 잘못된 값은 기본값이 된다', async () => {
++  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
++  const store = new Map<string, string>();
++  Object.defineProperty(globalThis, 'localStorage', {
++    configurable: true,
++    value: {
++      getItem: (key: string) => store.get(key) ?? null,
++      setItem: (key: string, value: string) => { store.set(key, value); },
++    },
++  });
++  const load = async (tag: string) =>
++    (await import(`../src/core/user-settings.ts?restart=local-font-${tag}`)).userSettings;
++  try {
++    // 이 설정이 없던 기존 사용자도 자동 감지로 시작한다
++    store.set('rhwp-settings', JSON.stringify({ version: 1, font: { recentFontCount: 5 } }));
++    const first = await load('default');
++    assert.equal(first.getFontSettings().localFontPolicy, 'detect');
++    assert.equal(first.getFontSettings().recentFontCount, 5);
++
++    first.updateFontSettings({ localFontPolicy: 'ask' });
++    assert.equal((await load('saved')).getFontSettings().localFontPolicy, 'ask');
++
++    store.set('rhwp-settings', JSON.stringify({ version: 1, font: { localFontPolicy: 'x' } }));
++    assert.equal((await load('invalid')).getFontSettings().localFontPolicy, 'detect');
++  } finally {
++    if (original) Object.defineProperty(globalThis, 'localStorage', original);
++    else Reflect.deleteProperty(globalThis, 'localStorage');
++  }
++});
