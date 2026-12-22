@@ -19,6 +19,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let args = SelfTest.arguments { SelfTest.run(input: args.input, output: args.output) }
+        #if DEBUG
+        MenuDump.attach()
+        #endif
     }
 
     /// 앱 정보 창: 엔진 출처와 상표 안내 (rhwp README와 같은 방식)
