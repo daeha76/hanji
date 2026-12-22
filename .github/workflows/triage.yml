@@ -1,10 +1,11 @@
-# 라벨 붙이기와 첫 기여자 환영.
-# pull_request_target은 포크 PR에도 쓰기 토큰을 주므로, 이 워크플로는 PR 코드를 절대 체크아웃하거나
-# 실행하지 않아요. labeler는 변경된 파일 이름만 API로 읽어요. 여기에 checkout 단계를 추가하지 마세요.
+# 라벨 붙이기와 첫 이슈 환영.
+# pull_request_target은 공개 저장소에서 GitHub가 기본으로 막아서(시작 실패) pull_request를 쓴다.
+# pull_request는 포크 PR에 쓰기 토큰을 주지 않으므로, 라벨은 이 저장소 브랜치에서 온 PR에만 붙인다.
+# labeler는 변경된 파일 이름만 API로 읽어요. 여기에 checkout 단계를 추가하지 마세요.
 name: Triage
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
   issues:
     types: [opened]
@@ -14,7 +15,7 @@ permissions:
 
 jobs:
   label:
-    if: github.event_name == 'pull_request_target'
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -24,12 +25,12 @@ jobs:
         with:
           sync-labels: true
 
+  # 첫 이슈 환영. 첫 PR은 대개 포크에서 오는데 pull_request 토큰으로는 댓글을 달 수 없어 이슈만 맞는다
   welcome:
-    if: github.event.action == 'opened'
+    if: github.event_name == 'issues' && github.event.action == 'opened'
     runs-on: ubuntu-latest
     permissions:
       issues: write
-      pull-requests: write
     steps:
       - uses: actions/first-interaction@1c4688942c71f71d4f5502a26ea67c331730fa4d # v3.1.0
         with:
